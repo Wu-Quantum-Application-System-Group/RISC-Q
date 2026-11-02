@@ -125,3 +125,7 @@ mill runMain riscq.soc.sim.PulseTableSocCpuSim   # CPU-in-the-loop pulse simulat
 ```
 
 The per-module simulations and benches are listed in the docs: [docs/README.md](docs/README.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE). The submodules under `ext/` keep their own licenses.
