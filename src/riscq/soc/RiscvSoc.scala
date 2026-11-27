@@ -88,7 +88,14 @@ case class RiscvSoc(
   // RiscvSoc elaborates in its parent's clock domain (the dsp clock) — that implicit `ClockDomain.current`
   // is the single clock for the BRAM, the instruction arbiter and the `iLoad` slave-IO. `riscqCd` (same
   // clock, core reset) is passed in and wraps only the CPU + control fibers below.
-  val riscqFiber = riscqCd(RiscqFiber(plugins))
+  // Posted stores are pipelined inside one 1 GiB window of the data map at a time. That gives the RAM
+  // (0x8000_0000) and the host window (0x4000_0000) a window each and puts the control block and the
+  // put window (0x0 and 0x10000) in one, so a burst of puts to any channels leaves back to back and
+  // `wait_until`'s compare write rides along. Sharing is sound for those two slaves: both answer
+  // through a registered `d` stage that takes back-pressure, and nothing reads the order of a control
+  // write against a put. The RAM has no such stage, and the `done` write must follow the last
+  // host-window store, so those two stay apart.
+  val riscqFiber = riscqCd(RiscqFiber(plugins, storeWindowBits = 30))
   // CPU instruction/data RAM: block RAM by default, UltraRAM with `useUram`. Both expose the same two
   // true-dual-port read/write ports (port0/port1, here single-clock in the implicit dsp domain).
   // Only DEEP memories (memDepth > 4096) use a HalfUram: it packs two 32-bit words per 64-bit UltraRAM
@@ -156,13 +163,16 @@ case class RiscvSoc(
 
   // ── posted-link bridge + core-local readout-result sink (riscqCd) ──
   val posted = riscqCd { new Composite(this, "posted") {
-    val bridge = PutBridge(putAddrWidth)
+    val bridge = PutBridge(putAddrWidth, SocSpecMap.waitNode)
+    bridge.time := ctrlTime
     // the put window at 0x10000: node · 0x10000 + offset — nodes 0..15 are this core's own channels
     // (one 0x10000 sub-window each), nodes ≥ 16 are system units the parent
     // routes to the hub. The host window at 0x40000000 bounds it at 29 bits.
     require(putAddrWidth <= 29, s"putAddrWidth $putAddrWidth: the put window would reach the host window")
+    // No pipe stage of its own, here or on the control block below: both answer through a registered
+    // `d` stage, and a stage each way cost a read 2 cycles and held a store burst at 1.5 cycles a
+    // store.
     bridge.up at SizeMapping(0x10000, BigInt(1) << putAddrWidth) of dMemPortDec
-    bridge.up.setUpConnection(a = StreamPipe.FULL, d = StreamPipe.FULL)
 
     // write-only host window (docs/soc/HostWindow.md): results leave the core here instead of piling up in
     // the 16 KB I+D RAM. Unlike the RF bridge this one is a Stream — the far side (a CC FIFO, then DDR)
@@ -202,7 +212,6 @@ case class RiscvSoc(
     case m: MailboxSink       => memMapFiber.addMapping(m.mapping)
   }
   memMapFiber.up at SizeMapping(0, 1 << 16) of dMemPortDec
-  memMapFiber.up.setUpConnection(a = StreamPipe.FULL, d = StreamPipe.FULL)
 }
 
 object RiscvSoc {

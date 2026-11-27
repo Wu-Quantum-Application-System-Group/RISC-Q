@@ -14,8 +14,10 @@ import numpy as np
 import pytest
 from scipy.special import erfc
 
-from riscq.cal.cals import (Fidelity, Punchout, ReadoutCalibration, ReadoutFidelity, Resonator,
-                            Separation, Window)
+from riscq import run as rq
+from riscq.cal.cals import (Fidelity, Punchout, ReadoutCalibration, ReadoutFidelity, ReadoutOpt,
+                            Resonator, Separation, ToF, Window)
+from riscq.map import ADC_BATCH
 from riscq.pulses import units
 from tests.responder import counts, counts_heralded, iq_sum, raw_iq
 from tests.cal_fixtures import _MEANS, _cfg, _cfg2, _clf
@@ -144,7 +146,7 @@ def test_readout_fidelity_3level_confusion(responder, socmap):
     def _(progs, params):
         out = {}
         for q, prog in progs.items():
-            level = 2 if "ReadoutFidelity3_ef" in prog.c_source else _prep(params[q])
+            level = 2 if prog.bindings["seq"].label == "ReadoutFidelity3_ef" else _prep(params[q])
             n = int(prog.bindings["shots"])
             out[q] = {"out": np.tile(_MEANS[level], (n, 1)).reshape(-1).astype(np.int64)}
         return out
@@ -314,3 +316,128 @@ def test_window_picks_the_planted_optimum(responder, socmap, knob):
     for q in tone:
         assert res.proposal[f"readout/{q}/{knob}"] == pytest.approx(_s(centre[q], m))
         assert int(np.argmax(res.data[q]["y"])) == 1        # the middle candidate is the plant
+
+
+# ── the slab readout chain (hanger fit, Lamb shift, optimisation, flight) ──
+
+def test_resonator_hanger_fit_proposes_the_notch(responder, socmap):
+    """A notch resonator in transmission, S21 = 1 − (Q0/Qe) / (1 + 2i·Q0·(f − f0)/f0): the fit
+    proposes its centre and total linewidth f0/Q0."""
+    m = socmap
+    r = responder(SIM2Q)
+    f0, qi, qe = 12.5e6 + 30e3, 5000.0, 130.0
+    q0 = 1 / (1 / qi + 1 / qe)
+
+    @r.answer
+    def _(progs, params):
+        out = {}
+        for q, prog in progs.items():
+            f = units.code_to_freq(_q16(prog, params.get(q)), m.params)
+            s21 = 1 - (q0 / qe) / (1 + 2j * q0 * (f - f0) / f0)
+            out[q] = {"out": iq_sum(IQ_SCALE * s21 * np.exp(0.6j), prog.bindings["shots"], prog.bindings["sh"])}
+        return out
+
+    cfg = _cfg(m)
+    freqs = units.code_to_freq(np.arange(512 - 20, 512 + 21), m.params)      # 41 points, 24 kHz apart
+    plain = Resonator(cfg, 0, freqs, shots=16).run(r.drv)
+    assert plain.ok and plain.proposal == {}                 # characterization unless asked
+    res = Resonator(cfg, 0, freqs, shots=16, hanger=True).run(r.drv)
+    assert res.ok and set(res.proposal) == {f"readout/0/{k}" for k in ("freq", "kappa", "qi", "qe")}
+    assert res.proposal["readout/0/freq"] == pytest.approx(f0, abs=3e3)
+    assert res.proposal["readout/0/kappa"] == pytest.approx(f0 / q0, rel=0.05)
+
+
+def test_punchout_lamb_is_the_shift_between_low_and_high_power(responder, socmap):
+    """Planted: below the punch-out power the resonance sits 2 codes above the sweep centre,
+    above it 3 codes below — a Lamb shift of −5 codes."""
+    m = socmap
+    r = responder(SIM2Q)
+    c0 = units._freq_code(float(_cfg(m)["readout/0/freq"]), m.params)
+
+    @r.answer
+    def _(progs, params):
+        out = {}
+        for q, prog in progs.items():
+            codes = _q16(prog, params[q])
+            high = (int(params[q]["r0"]) >> 16) > units._amp_code(0.3)
+            z = 1e4 * np.abs(_lorentzian(codes, c0 + (-3 if high else 2), 4.0, 0.0, 1))
+            out[q] = {"out": raw_iq(np.repeat(z, int(prog.bindings["shots"])))}
+        return out
+
+    res = Punchout(_cfg(m), 0, amps=(0.05, 0.2, 0.5), span=units.code_to_freq(10, m.params),
+                   points=21, shots=4).run(r.drv)
+    assert res.proposal == {"readout/0/lamb": pytest.approx(units.code_to_freq(-5, m.params), rel=0.02)}
+
+
+def _opt_answer(snr_of):
+    """RAW shots for ReadoutOpt: antipodal clusters `snr_of(amp code, window batches)` σ from the
+    discriminating line, at whatever angle (the class may not rely on the demod phase)."""
+    def answer(progs, params):
+        out = {}
+        for q, prog in progs.items():
+            shots, win = int(prog.bindings["shots"]), prog.tables["tbl_demod"][0][3]
+            rows = [_antipodal_iq(_prep(params[q]), shots, 1.3, seed=int(a),
+                                  a_over_sigma=snr_of(int(a), win)) for a in _q16(prog, params[q])]
+            out[q] = {"out": raw_iq(np.concatenate(rows))}
+        return out
+    return answer
+
+
+def test_readout_opt_takes_the_grid_maximum(responder, socmap):
+    """The cluster SNR is planted to peak at a drive amplitude of 0.2 and to grow with the window:
+    the argmax is that amplitude at the longest length — which is the edge of the length axis."""
+    m = socmap
+    r = responder(SIM2Q)
+    a_star = units._amp_code(0.2)
+    r.answer(_opt_answer(lambda a, win: 1.6 * math.exp(-((a - a_star) / 700.0) ** 2) * math.sqrt(win / 80)))
+    durs = [_s(n, m) for n in (20, 40, 80)]
+    res = ReadoutOpt(_cfg(m), 0, amps=(0.1, 0.3, 9), durs=durs, shots=400).run(r.drv)
+    f = res.data[0]["fidelity"]
+    assert f.shape == (1, 3, 9) and len(r.setups) == 3            # one compile per length
+    assert res.proposal["readout/0/amp"] == pytest.approx(0.2, abs=0.0126)
+    assert res.proposal["readout/0/dur"] == res.proposal["readout/0/demod/dur"] == durs[2]
+    assert res.data[0]["edge"] == ["dur"]                          # still rising: widen the lengths
+    assert res.fit[0] == pytest.approx(1 - float(_misassign(1.6)), abs=0.03)
+
+
+def test_readout_opt_low_gain_takes_the_start_of_the_plateau(responder, socmap):
+    """Planted: the SNR saturates above an amplitude of 0.15. The maximum is anywhere on the
+    plateau; `low_gain` takes its low-amplitude end, at the shortest length that reaches it."""
+    m = socmap
+    r = responder(SIM2Q)
+    sat = units._amp_code(0.15)
+    r.answer(_opt_answer(lambda a, win: 3.0 * min(1.0, a / sat) * min(1.0, win / 40)))
+    durs = [_s(n, m) for n in (20, 40, 80)]
+    res = ReadoutOpt(_cfg(m), 0, amps=(0.05, 0.45, 9), durs=durs, shots=400, low_gain=True).run(r.drv)
+    assert res.proposal["readout/0/amp"] == pytest.approx(0.15, abs=0.026)
+    assert res.proposal["readout/0/dur"] == durs[1] and res.data[0]["edge"] == []
+
+
+def test_tof_finds_where_the_tone_arrives(responder, socmap, monkeypatch):
+    """The raw trace is silent until the readout tone comes back `flight` batches after the drive
+    starts, at a carrier phase that differs from fire to fire: the averaged magnitude's edge is
+    the demod delay. A trace of noise alone is refused."""
+    m = socmap
+    r = responder(SIM2Q)
+    r.answer(lambda progs, params: {q: {"out": np.zeros(p.arrays["out"], dtype=np.int64)}
+                                    for q, p in progs.items()})
+    cfg = _cfg(m)
+    flight, rows = 37, 300
+    w = 2 * math.pi * float(cfg["readout/0/freq"]) / (ADC_BATCH * m.params.dsp_freq_hz)
+    rng = np.random.default_rng(5)
+    tone = {"amp": 3000.0}
+
+    def read_robs(drv, m_, nbytes=None):
+        n = np.arange(nbytes // 4)
+        x = tone["amp"] * np.cos(w * n + rng.uniform(0, 2 * math.pi)) * (n >= flight * ADC_BATCH)
+        return np.rint(x + rng.normal(0, 400.0, n.size)).astype(np.int32)
+
+    monkeypatch.setattr(rq, "read_robs", read_robs)
+    res = ToF(cfg, 0, dur=_s(rows, m), rounds=20).run(r.drv)
+    assert res.ok and len(r.reruns) == 20 and len(res.data[0]["y"]) == rows
+    assert res.proposal["readout/0/demod/delay"] == pytest.approx(_s(flight, m), abs=_s(1, m))
+    tone["amp"] = 0.0
+    assert not ToF(cfg, 0, dur=_s(rows, m), rounds=20).run(r.drv).ok
+    with pytest.raises(AssertionError, match="overruns"):
+        ToF(cfg, 0, dur=_s(m.params.rob_depth + 1, m)).run(r.drv)
+

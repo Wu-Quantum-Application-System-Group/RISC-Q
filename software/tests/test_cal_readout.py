@@ -16,7 +16,7 @@ an **L2 state probe**: |2⟩ is invisible to the hardware `res` bit (one thresho
 outcomes), so it is read off `drv.sim.model_state()["populations"]`, one noiseless shot per prep
 against the analytic target.
 
-universal-cal V6: the classifier layer moved to `riscq.cal.analysis.classifier` and the readout
+Since the one-kernel calibration library: the classifier layer moved to `riscq.cal.analysis.classifier` and the readout
 classes onto the universal base, so the imports are repointed and the two L2 probes now run the
 classes' own sequence through `riscq.cal.experiment.Experiment` (`_rawiq_prog` / `_ef_prep_prog`
 are gone with the kernel-per-class code). Nothing was retired from this module: the classes'

@@ -108,6 +108,13 @@ are bit-exact / no-IPC. The two binders they attack are route-dominated (see
 [PcPlugin](PcPlugin.md), [BranchPlugin](BranchPlugin.md), [WriteBackPlugin](WriteBackPlugin.md),
 [CsrPlugin](CsrPlugin.md) for each lever's mechanism.)
 
+## Bus contract
+
+- **`storeNoRsp`** (default off) — a store completes when the data bus takes its command instead of
+  halting `executeAt` for a response: one cycle per store instead of two. The bus must then answer
+  loads only (`PostedStoreShim(ackStores = false)`, which `RiscqFiber` derives from this flag; `SimMem`
+  in the core sims). RVLS bit-exact. The SoC recipe turns it on. See [LsuPlugin](LsuPlugin.md).
+
 ## Pipeline back-pressure cuts
 
 - **`skidAfterOverride`** (default `None` → `skidAfter = Seq(fetchLatency)`, i.e. `Seq(1)` = the

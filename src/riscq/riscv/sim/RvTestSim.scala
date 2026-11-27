@@ -67,7 +67,11 @@ object RvTestSim extends App {
   // RISCQ_SKID_AFTER=1,3 sets the back-pressure-cut boundaries (skid buffers; transparent ⇒ bit-exact).
   val skidAfter = sys.env.get("RISCQ_SKID_AFTER")
     .map(_.split(",").map(_.trim).filter(_.nonEmpty).map(_.toInt).toSeq).getOrElse(RiscqParam().skidAfter)
-  val param    = RiscqParam(withMul = withMul,
+  // RISCQ_STORE_NO_RSP=1: a store completes when the bus takes it (SimMem then answers loads only).
+  val storeNoRsp = envFlag("RISCQ_STORE_NO_RSP", RiscqParam().storeNoRsp)
+  // RISCQ_FETCH_LATENCY=N: N fetch slots between the fork and the join (the SoC core runs 5).
+  val fetchLatency = sys.env.get("RISCQ_FETCH_LATENCY").map(_.toInt).getOrElse(RiscqParam().fetchLatency)
+  val param    = RiscqParam(withMul = withMul, storeNoRsp = storeNoRsp, fetchLatency = fetchLatency,
     gshareMem = gshareMem, csrWarl = csrWarl, aluFastAddOnly = aluFastAddOnly,
     lateWriteback = lateWriteback, pcRegMaxFanout = pcRegMaxFanout,
     csrCommitMaxFanout = csrCommitMaxFanout,
@@ -95,8 +99,11 @@ object RvTestSim extends App {
     case None    => new File("ext/rvls/build/apps/rvls.so").exists()
   }
 
-  val compiled = SimConfig.withFstWave.compile(Riscq(param.plugins()))
-  println(s"[RvTestSim] RVLS/Spike per-instruction lock-step: ${if (withRvls) "ON" else "off"}")
+  // RISCQ_WAVE=0 skips the FST dump (a host without lz4.h cannot build Verilator's FST writer).
+  val simConfig = if (envFlag("RISCQ_WAVE", true)) SimConfig.withFstWave else SimConfig
+  val compiled = simConfig.compile(Riscq(param.plugins()))
+  println(s"[RvTestSim] RVLS/Spike per-instruction lock-step: ${if (withRvls) "ON" else "off"}" +
+    (if (storeNoRsp) "; storeNoRsp" else "") + s"; fetchLatency ${param.fetchLatency}")
 
   var passed = 0
   val failures = ArrayBuffer[String]()

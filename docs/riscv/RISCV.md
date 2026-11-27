@@ -7,8 +7,8 @@ in-order, pipelined **RV32I** core in **SpinalHDL**, with an **optional Zmmul** 
 It is built **from scratch** following VexiiRiscv's plugin + pipeline *patterns* but
 deliberately stripped of its generality (no multi-lane, no RVC aligner, no MMU/PMP, no OoO
 machinery). It runs on Xilinx Virtex UltraScale+ `xczu49dr-ffvf1760-2-e`
-and closes timing at **~590 MHz post-route OOC** on the `-2` part (with M, ~508 MHz; the
-multiply unit is the binder).
+and closes timing at **~590 MHz post-route OOC** on the `-2` part (measured as plain RV32I; Zmmul,
+on by default in `RiscqParam`, is split so that it is not the binder — see [MulPlugin](MulPlugin.md)).
 
 This file is the per-core overview: the architecture, the verification approach, the durable
 gotchas, and an index into the per-plugin reference docs. The core measured against the RISC-Q
@@ -118,7 +118,6 @@ rd writes, and rvls is **patched** for the WARL-stub CSRs ([`patches/`](../../pa
   result→operand forward loop and the `pcReg → predicted-target → pcReg` redirect loop. On FPGA
   ~68% of the critical path is interconnect, so deeper-pipeline levers buy far less than FO4 math
   predicts; the timing levers in [RiscqParam](RiscqParam.md) attack routing/placement, not depth.
-- **Trust the mill build, not IDE diagnostics** — the IDE lags after new files/imports.
 - Conventions: 2-space indent (scalafmt), pipeline payloads `UPPER_CASE`, parameterize widths via
   [`RiscqParam`](RiscqParam.md) (never hard-code).
 

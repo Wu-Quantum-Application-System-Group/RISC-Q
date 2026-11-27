@@ -28,7 +28,7 @@ import pytest
 from riscq import run as rq
 from riscq.cal import fits
 from riscq.cal.base import SEP, demod_table
-from riscq.lang import Array, ParamTable, compile_kernel, kernel
+from riscq.lang import Array, ParamTable, compile_kernel, comptime, export, kernel
 from riscq.map import LEAD, READOUT_LEAD, pack16
 from riscq.pulses import Pulse, envelopes, units
 from tests.probe import Probe, rabi_for, sigma_z
@@ -45,12 +45,12 @@ DETUNE_CODE = 64           # planted Ramsey detuning: f_ge sits DETUNE_CODE belo
 # ── kernels ──
 
 @kernel
-def k_read(demod: ParamTable, out: Array, code: int):
+def k_read(demod: comptime[ParamTable], out: export[Array], code: export[int]):
     """One readout window against demod `code` — the demod-phase calibration probe."""
     init_pulse_params(demod.pulses)  # noqa: F821
-    set_freq(demod, code)  # noqa: F821
+    set_freq(demod.ch, code)  # noqa: F821
     t = now() + LEAD  # noqa: F821
-    play(demod, demod["sq"], t)  # noqa: F821  firing the demod IS the readout
+    play(demod.ch, demod["sq"], t)  # noqa: F821  firing the demod IS the readout
     wait_until(t + READOUT_LEAD)  # noqa: F821  past the window's opening
     out[0] = read_res()  # noqa: F821
     out[1] = read_real()  # noqa: F821
@@ -58,22 +58,23 @@ def k_read(demod: ParamTable, out: Array, code: int):
 
 
 @kernel
-def k_ramsey(gate: ParamTable, demod: ParamTable, out: Array, wait: int, maxw: int, code: int):
+def k_ramsey(gate: comptime[ParamTable], demod: comptime[ParamTable], out: export[Array],
+             wait: export[int], maxw: export[int], code: export[int]):
     """X90 — wait — X90 — measure. The two X90s are `wait` batches apart; on a detuned model their
     axes differ by the accumulated detuning phase, so <σz> fringes vs `wait`. The readout is at a
     FIXED t_ro (maxw covers every wait) so the demod carrier phase is the same across the sweep — a
     varying t_ro would ramp the demod phase with wait and beat against the fringe."""
     init_pulse_params(demod.pulses)  # noqa: F821
-    set_freq(demod, code)  # noqa: F821
+    set_freq(demod.ch, code)  # noqa: F821
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     d = gate["x90"].dur  # noqa: F821
     t_ro = now() + LEAD + maxw + 2 * d + SEP  # noqa: F821  fixed readout time
-    play(demod, demod["sq"], t_ro)  # noqa: F821  (demod carrier at the fixed window; firing it IS the readout)
+    play(demod.ch, demod["sq"], t_ro)  # noqa: F821  (demod carrier at the fixed window; firing it IS the readout)
     ta = t_ro - SEP - d  # noqa: F821  2nd X90 start
     tb = ta - wait - d  # noqa: F821  1st X90 start (`wait` batches earlier)
-    play(gate, gate["x90"], tb)  # noqa: F821
-    play(gate, gate["x90"], ta)  # noqa: F821
+    play(gate.ch, gate["x90"], tb)  # noqa: F821
+    play(gate.ch, gate["x90"], ta)  # noqa: F821
     wait_until(t_ro + READOUT_LEAD)  # noqa: F821  past the window's opening
     read_res()  # noqa: F821  (HALTS until the window settles)
     out[0] = read_real()  # noqa: F821
@@ -81,18 +82,19 @@ def k_ramsey(gate: ParamTable, demod: ParamTable, out: Array, wait: int, maxw: i
 
 
 @kernel
-def k_t1(gate: ParamTable, demod: ParamTable, out: Array, delay: int, maxd: int, code: int):
+def k_t1(gate: comptime[ParamTable], demod: comptime[ParamTable], out: export[Array],
+         delay: export[int], maxd: export[int], code: export[int]):
     """Prepare |1> with a resonant π pulse, then read at a FIXED time (t_ro): the π pulse ends
     `delay` batches before it, so the elapsed decay is exactly `delay` and the readout LO phase is
     the same for every point (t_ro constant)."""
     init_pulse_params(demod.pulses)  # noqa: F821
-    set_freq(demod, code)  # noqa: F821
+    set_freq(demod.ch, code)  # noqa: F821
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     t_ro = now() + LEAD + maxd + gate["x180"].dur  # noqa: F821
-    play(demod, demod["sq"], t_ro)  # noqa: F821  (demod carrier at the fixed readout time; firing it IS the readout)
+    play(demod.ch, demod["sq"], t_ro)  # noqa: F821  (demod carrier at the fixed readout time; firing it IS the readout)
     tp = t_ro - delay - gate["x180"].dur  # noqa: F821
-    play(gate, gate["x180"], tp)  # noqa: F821
+    play(gate.ch, gate["x180"], tp)  # noqa: F821
     wait_until(t_ro + READOUT_LEAD)  # noqa: F821  past the window's opening
     read_res()  # noqa: F821
     out[0] = read_real()  # noqa: F821

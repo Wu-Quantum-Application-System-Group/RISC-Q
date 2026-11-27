@@ -57,7 +57,7 @@ and phase encodings live there); read [DSP48](dsp/DSP48.md) before any DSP-heavy
 | [PhasorBatchGenerator](dsp/PhasorBatchGenerator.md) | Per-frequency phasor batch (serial CORDIC regen) |
 | [EnvelopeReader](dsp/EnvelopeReader.md) | Complex-envelope memory front-end |
 | [PulseGeneratorAligned](dsp/PulseGeneratorAligned.md) | QubiC-style SRL-aligned variant |
-| [ReadoutDecoder](dsp/ReadoutDecoder.md) | Demodulating readout integrator + 1-bit discrimination |
+| [ReadoutDecoder](dsp/ReadoutDecoder.md) | Carrier-triggered demodulating readout integrator + 1-bit discrimination |
 | [TimedQueue](dsp/TimedQueue.md) | Lead-time fire scheduler (decouples enqueue from fire) |
 
 ## On-chip memory — `riscq.memory`
@@ -138,7 +138,8 @@ ZCU216 Vivado flows that consume these designs are documented in
 ## Control software — `software/`
 
 The Python host/firmware framework that writes, loads, drives, and reads back the SoC. **Start with
-the [software package README](../software/README.md)** (install, board server, test tiers).
+the [software package README](../software/README.md)** (install, board server, test tiers); the
+`@kernel` language is taught by [examples/kernel_tutorial.ipynb](../examples/kernel_tutorial.ipynb).
 
 | Doc | What |
 |---|---|

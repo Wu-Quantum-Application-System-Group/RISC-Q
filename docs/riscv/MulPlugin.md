@@ -57,13 +57,11 @@ bubble**, trading IPC for timing.
   (`ppLL + ppHH<<34`, which overlap in only two bits).
 - Cycle 3: add the two partial sums into the final 64-bit `product`.
 
-The product is built across **two** register stages rather than one because the original single-cycle
-weighted accumulate (sum all four DSP partials at 2^0/2^17/2^34 in one cycle: ~10 logic levels,
-DSP_ALU + CARRY8 chains) was the lone dominant timing binder — it dropped post-route fmax to ~391 MHz.
-Splitting it into a 2-level adder tree across a register recovered the multiplier (~391 → ~508 MHz),
-the same lesson as VexiiRiscv's multi-stage `sumsSpec`: chained wide adds want a register split, not
-one cycle. Two's-complement addition is modular, so the low 64 bits hold the correct value for every
-signed/unsigned case (the product always fits in 64).
+The product is built across **two** register stages because a single-cycle weighted accumulate of
+all four partials (~10 logic levels of DSP_ALU + CARRY8) is the lone dominant binder: the 2-level adder
+tree across a register lifts post-route fmax from ~391 to ~508 MHz (the same split as VexiiRiscv's
+multi-stage `sumsSpec`). Two's-complement addition is modular, so the low 64 bits hold the correct
+value for every signed/unsigned case (the product always fits in 64).
 
 The result half (`MUL_RD_DATA`) is valid on the completing cycle; WriteBackPlugin samples it only
 when the stage fires, so an in-progress value is never committed.
@@ -74,7 +72,7 @@ generality, no `rsUnsignedPlugin`, no 64-bit MULW.
 ## Latency / timing
 
 3-cycle halt per multiply (II≈3 for back-to-back multiplies); straight-line non-mul code is
-unaffected. With `withMul`, the multiplier is no longer the binder — the remaining critical paths are
+unaffected. With the split, the multiplier is not the binder — the remaining critical paths are
 the base core's CSR-write and forwarding cones.
 
 ## Verification

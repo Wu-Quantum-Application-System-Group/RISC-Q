@@ -42,7 +42,8 @@ def _python_map(config: Path) -> dict:
 
 
 @pytest.mark.parametrize("name", ["sim-2q", "sim-2q1c", "x6y3", "xm650-loopback", "zcu216-14q",
-                                  "sim-mm", "sim-dio", "x6y3-multimode"])
+                                  "sim-mm", "sim-dio", "x6y3-multimode", "victor-1q",
+                                  "sim-victor"])
 def test_scala_and_python_maps_agree(name):
     config = CONFIGS / f"{name}.json"
     assert _scala_map(config) == _python_map(config)

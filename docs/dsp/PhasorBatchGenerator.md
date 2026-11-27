@@ -50,14 +50,15 @@ holds it between updates.
 `regenCycles = N + Lc + 2` (freq fire → phasors valid): `Lc` to the first response, N lane shifts, plus
 the one extra cycle from the registered `collect` enable. It is **exported** so [PulseGenerator](PulseGenerator.md)'s
 freq→phasor queue lead time covers the regen window — the new phasors are guaranteed ready before the
-scheduled start. With the CORDIC method at w = 16 (`Lc = 19`): `regenCycles = N + 21`.
+scheduled start. With the CORDIC method at w = 16, uncorrected as `PulseGenerator`'s default
+`prescaleAmp` runs it (`Lc = 19`): `regenCycles = N + 21` (`N + 22` gain-corrected).
 
 ## `method` — phasor compute block
 
-- **`SinCosMethod.Cordic`** (default): rotation-mode [Cordic](Cordic.md), 0 DSP, ~17-stage pipeline, no
-  BRAM. `correctGain`/`saturate` apply as in the standalone CORDIC. In no-saturation mode the hardwired
-  input magnitude is pulled under full-scale (`Amax − ⌈errorBound⌉ − 1`, pre-divided by `K` when
-  uncorrected) so the un-clamped rotation still fits in w bits.
+- **`SinCosMethod.Cordic`** (default): rotation-mode [Cordic](Cordic.md), 0 DSP, 19-stage pipeline at
+  w = 16 (20 gain-corrected), no BRAM. `correctGain`/`saturate` apply as in the standalone CORDIC. In
+  no-saturation mode the hardwired input magnitude is pulled under full-scale (`Amax − ⌈errorBound⌉ − 1`,
+  pre-divided by `K` when uncorrected) so the un-clamped rotation still fits in w bits.
 - **`SinCosMethod.Taylor`**: [SinCos](SinCos.md) LUT + first-order Taylor correction, 2 DSP, 8-stage
   pipeline, 1 BRAM36. Always outputs at Amax and saturates at ±Amax (`correctGain`/`saturate` ignored).
   Shorter regen (`regenCycles = N + 10`) and fewer LUTs, at the cost of 1 BRAM36 + 2 DSP48E2.

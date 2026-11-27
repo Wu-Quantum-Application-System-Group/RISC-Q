@@ -6,16 +6,18 @@ reading the SAME released time."""
 import pytest
 
 from riscq import run as rq
-from riscq.lang import Array, Group, KernelCompileError, Mailbox, compile_kernel, kernel
+from riscq.lang import (Array, Group, KernelCompileError, Mailbox, compile_kernel, comptime, export,
+                        kernel)
 
 
 @kernel
-def k_xcore(core: int, pair: Group, go: Mailbox, other: int, out: Array):
+def k_xcore(core: comptime[int], pair: comptime[Group], go: comptime[Mailbox],
+            other: comptime[int], out: export[Array]):
     publish(pair, core == 0)             # core 0 publishes a 1, core 1 a 0
-    if core == 0:
+    if comptime(core == 0):
         signal(go, 0x77)
     t0 = barrier(pair)                   # the same t0 on both cores
-    if core == 1:
+    if comptime(core == 1):
         out[2] = wait_signal(go)
     out[0] = t0
     out[1] = remote(pair, other)         # fresh by ordering: the other core's bit
@@ -40,14 +42,14 @@ def test_xcore_ops_fold_per_core(socmap):
 
 def test_xcore_ops_reject_non_members(socmap):
     @kernel
-    def k_bad(core: int, g: Group):
+    def k_bad(core: comptime[int], g: comptime[Group]):
         publish(g, 1)
 
     with pytest.raises(KernelCompileError, match="not a member"):
         compile_kernel(k_bad, socmap, core=1, g=Group([0], id=1))
 
     @kernel
-    def k_bad_signal(core: int, go: Mailbox):
+    def k_bad_signal(core: comptime[int], go: comptime[Mailbox]):
         signal(go, 1)
 
     with pytest.raises(KernelCompileError, match="the sender"):

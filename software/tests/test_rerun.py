@@ -7,7 +7,7 @@ the count is independent of the batch size (block writes/reads don't scale the o
 import pytest
 
 from riscq import run as rq
-from riscq.lang import Array, compile_kernel, kernel
+from riscq.lang import Array, compile_kernel, export, kernel
 
 pytestmark = pytest.mark.cosim
 
@@ -46,7 +46,7 @@ class CountingDriver:
 
 
 @kernel
-def k_echo(offset: int, xs: Array, out: Array, n: int):
+def k_echo(offset: export[int], xs: export[Array], out: export[Array], n: export[int]):
     """out[i] = xs[i] + offset — a pulse-free batch: a host input array `xs`, a param `offset`, and
     an output array `out`. `+` (not `*`) avoids a __mulsi3 libgcc call on with_mul=false builds."""
     for i in range(n):

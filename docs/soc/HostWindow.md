@@ -64,7 +64,9 @@ drives the window.
 The core's contract is otherwise unchanged: [PostedStoreShim](PostedStoreShim.md) inside
 [RiscqFiber](RiscqFiber.md) retires stores in one cycle and drains them in order, so a window store costs
 the program nothing beyond the store itself — and store→store order **within a core** is preserved end to
-end (one FIFO, one AXI ID).
+end (one FIFO, one AXI ID). The host window is an address window of its own in the shim
+([RiscvSoc](RiscvSoc.md)): a run of window stores leaves pipelined, and a store anywhere else — the
+`done` write — is issued only after the FIFO has taken every window store before it.
 
 ## The clock crossing
 
@@ -163,13 +165,13 @@ and the new worst path is the registered `RiscvSoc` IO boundary the `hostCmd` St
 logic. The funnel itself is 100 MHz logic outside every core's band.
 
 **Block-design build, x6y3 config (8 cores, `software/configs/x6y3.json`, default floorplan,
-`vivado-scripts/riscvsoc-bd/build-riscvsoc-bd.sh`, 2026-09-08)** — the first BD build with the window:
+`vivado-scripts/riscvsoc-bd/build-riscvsoc-bd.sh`)** — before and after the window:
 
 | | dspClk WNS | failing | hostClk WNS | LUTs | FFs |
 |---|---|---|---|---|---|
-| `build/x6y3` (2026-08-06, before the window) | +0.005 | 0 | +3.521 | 120290 | 211093 |
-| `build/x6y3-hostwin` (with it) | **+0.023** | 0 | +3.826 | 121239 | 213228 |
-| `build/x6y3-hostwin` rebuilt at `hostwin_bits = 23` (2026-09-09, the bundle for the board) | **+0.006** | 0 | +3.446 | 121351 | 214156 |
+| before the window | +0.005 | 0 | +3.521 | 120290 | 211093 |
+| with it | **+0.023** | 0 | +3.826 | 121239 | 213228 |
+| with it, at `hostwin_bits = 23` (the board build) | **+0.006** | 0 | +3.446 | 121351 | 214156 |
 
 All three clocks MET in both, hold clean. In the first build the dspClk worst path is the same URAM→iLoad pipe as before (a core's
 instruction-fetch read-data register), the hostClk worst path is the pre-existing `S_AXIS` bridge → SmartConnect

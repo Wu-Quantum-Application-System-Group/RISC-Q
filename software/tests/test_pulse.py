@@ -334,3 +334,80 @@ def test_amp_scaling_pin(cosim):
     # absolute scale: peak ~= 0.5 * AMP_SCALE * K * FULL^2-ish; the golden equality above is
     # the exact pin, this bounds gross mis-scaling of the analog amplitude.
     assert 14000 < peaks[0.5] < 17000, f"0.5 amp peak {peaks[0.5]} outside the expected band"
+
+
+# ── 6. A paced gate train (the in-stream wait) ──
+
+# n gates on a `step` grid, each with its own virtual-Z offset (so a parameter that lands late shows
+# the previous gate's phase). Gate k's puts are paced to gate k-4's start — by an in-stream hold
+# (`pace` = 1, what riscq.cal.sequence emits) or by stopping the CPU with wait_until (`pace` = 0,
+# what it emitted before).
+TRAIN_SRC = """
+#include "riscq.h"
+volatile int32_t RQ_PARAM freq_code = 0;
+volatile int32_t RQ_PARAM amp_code = 0;
+volatile int32_t RQ_PARAM phase_code = 0;
+volatile int32_t RQ_PARAM dur = 0;
+volatile int32_t RQ_PARAM n = 0;
+volatile int32_t RQ_PARAM step = 0;
+volatile int32_t RQ_PARAM dphase = 0;
+volatile int32_t RQ_PARAM pace = 1;
+volatile uint32_t t_first = 0;
+int main(void) {
+    uint32_t ch = RF_CH0;
+    set_start(ch, now());
+    set_freq(ch, freq_code);
+    set_phase(ch, 0, phase_code);
+    set_amp(ch, 0, amp_code);
+    set_env(ch, 0, 0);
+    set_dur(ch, 0, (uint32_t)dur);
+    int32_t count = n, s = step, dp = dphase, held = pace, f = 0;
+    uint32_t t = now() + 400;
+    t_first = t;
+    for (int32_t k = 0; k < count; k++) {
+        if (held) hold_puts_until(t - 4 * s); else wait_until(t - 4 * s);
+        set_phase_offset(ch, f);
+        play(ch, 0, t);
+        f += dp;
+        t += s;
+    }
+    wait_until(t + ((uint32_t)dur >> 16) + 8);
+    return 0;
+}
+"""
+
+
+def _train(cosim, pulse, n, step, dphase, pace):
+    """Run TRAIN_SRC; return how many of the n gates played exactly their golden DAC window."""
+    drv, m = cosim
+    lines = pulse.packed_lines(m, 0)
+    dur = len(lines)
+    f, a, ph = pulse.freq_code(m), pulse.amp_code(), pulse.phase_code()
+    prog = _load(drv, m, TRAIN_SRC)
+    _upload_env(drv, m, 0, lines)
+    rq.write_params(drv, m, 0, prog, {"freq_code": pack16(f), "amp_code": pack16(a),
+                                      "phase_code": pack16(ph), "dur": pack16(dur), "n": n,
+                                      "step": step, "dphase": pack16(dphase), "pace": pace})
+    handle = drv.sim.dac_capture_arm(m.gate_dac(0), 1100 + n * step)
+    rq.reset(drv, m, on=False)
+    rq.poll_done(drv, m, [0], timeout=1_000_000)
+    t_first = rq.read_var(drv, m, 0, prog, "t_first")
+    rq.reset(drv, m, on=True)
+    t0, cap = drv.sim.dac_capture_get(handle)
+    whole = 0
+    for k in range(n):
+        idx = t_first + k * step - t0
+        assert 0 <= idx and idx + dur <= len(cap), f"gate {k} outside the capture"
+        gold = golden.pulse_window(lines, a, f, (ph + k * dphase) & 0xFFFF, t_first + k * step, dur)
+        whole += bool(np.array_equal(cap[idx:idx + dur], gold))
+    return whole
+
+
+def test_held_train_plays_back_to_back(cosim):
+    """An 18-batch gate (the X6Y3 X90) repeated 24 times on an 18-batch grid, paced by the in-stream
+    hold: every gate plays its exact window with its own phase. The hold keeps four gates queued
+    ahead, which is how riscq.cal paces a train of any length (on a depth-4 build the 24 unpaced
+    puts would overflow the queue and most gates would be dropped)."""
+    pulse = Pulse(envelopes.gaussian(72, 3.0), freq_hz=50e6, amp=0.5, phase=np.pi / 8)
+    assert len(pulse.packed_lines(cosim[1], 0)) == 18
+    assert _train(cosim, pulse, n=24, step=18, dphase=2731, pace=1) == 24

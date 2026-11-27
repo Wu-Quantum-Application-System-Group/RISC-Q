@@ -57,6 +57,12 @@ load's word, or a store's ack with don't-care data), and the LSU is single-outst
 **halts** until the response arrives — so the master is always ready for its one outstanding
 response. No `ready` is needed on the response path.
 
+**Two contracts, picked by `RiscqParam.storeNoRsp`.** Without the flag the paragraph above holds:
+one `rsp` per command, stores included. With it the LSU completes a store on `cmd.fire`, and the
+slave must answer **loads only** — a store ack would be taken as the next instruction's response.
+The slave then also has to keep a load behind every store it has accepted, including one accepted
+on the previous cycle. See [LsuPlugin](LsuPlugin.md).
+
 ### The ≥1-cycle response contract
 
 `rsp.valid` is **never asserted in the same cycle its command is presented** — the response for an
@@ -67,7 +73,7 @@ its write-ack, and the CPU RAM slave answers at the synchronous-read [`Bram`/`Ur
 fixed read latency (≥ 2 cycles). A zero-latency (combinational) memory model would violate the
 contract.
 
-The [LSU](LsuPlugin.md)'s registered load-shift (**baked in**) relies on it: it
+The [LSU](LsuPlugin.md)'s registered load-shift (always on) relies on it: it
 takes the load-result byte-lane down-shift off the live effective-address adder and derives it from the
 *registered* `addrReg` instead, which is correct only because the response can't beat the address
 latch (`dBus.rsp.valid` implies the command was already `latched`, so `addrReg` holds this access's

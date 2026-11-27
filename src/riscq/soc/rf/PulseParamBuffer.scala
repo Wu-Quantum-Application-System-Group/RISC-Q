@@ -24,6 +24,8 @@ case class PulseTableTerm(dataWidth: Int, envWidth: Int, durWidth: Int) extends 
  *   - `phaseOffset`@0xC — virtual-Z phase added to the generator's phase input downstream (16-bit field at bit 16)
  *   - `table[i]`        — entry `i` at `(i+1)*0x10`: `+0` phase, `+4` amp, `+8` env, `+12` dur
  *   - `startTime`@0x4100 — this buffer's own `startTime` register (per-buffer, posted)
+ *   - `playAt[i]`       — at `0x8000 + 4*i`: write a start time ⇒ set `startTime` and fire entry `i`
+ *                         on the same beat (the one-store `play`)
  */
 case class PulseParamBufferParams(
     pulseNum: Int,
@@ -37,6 +39,7 @@ case class PulseParamBufferParams(
     dcOffsetAddr: Int = 0x8,     // per-buffer DC bias for the real output lanes (16-bit field at bit 16)
     phaseOffsetAddr: Int = 0xC,  // per-buffer virtual-Z phase added to the generator's phase input (16-bit field at bit 16)
     startTimeAddr: Int = 0x4100,
+    playAtAddr: Int = 0x8000,    // one word per table entry; everything else sits below it
     pulseOffset: Int = 0x10,     // 4 words per table entry; entry i at (i+1)*pulseOffset
     bitOffset: Int = 16,         // 16-bit fields packed in data[31:16]
     useMem: Boolean = true       // table storage: true (default) = distributed-RAM Mem; false = FF Vec
@@ -51,6 +54,9 @@ case class PulseParamBufferParams(
   require(Seq(fireAddr, freqAddr, dcOffsetAddr, phaseOffsetAddr).forall(_ < pulseOffset),
     "scalar registers must sit in slot 0, below the table")
   require(startTimeAddr >= (pulseNum + 1) * pulseOffset, "startTimeAddr must sit past the table slots")
+  // the play decode is the one address bit `playAtAddr`, so that bit must be clear on every other address
+  require(isPow2(playAtAddr) && startTimeAddr < playAtAddr, "playAtAddr must be a power of two past startTimeAddr")
+  require(playAtAddr + 4 * pulseNum <= (1 << addrWidth), "addrWidth too small for the playAt words")
 }
 
 /**
@@ -104,7 +110,11 @@ case class PulseParamBuffer(p: PulseParamBufferParams) extends Component {
   io.dcOffset := dcOffset
 
   val phaseOffset = Reg(SInt(w bits)) init 0
-  io.phaseOffset := phaseOffset
+  // One export stage, as for startTime: the offset is added where a fired entry reaches the
+  // generator, 2 cycles after its fire beat, so this RegNext hands every pulse the offset as of its
+  // own fire beat. A write on the beat right after a fire — the next gate's frame, now that posted
+  // stores leave the core back to back — then cannot reach the pulse just fired.
+  io.phaseOffset := RegNext(phaseOffset)
 
   val outId = Reg(UInt(log2Up(pulseNum) bit)) init 0
 
@@ -118,10 +128,17 @@ case class PulseParamBuffer(p: PulseParamBufferParams) extends Component {
   val addr = cmd.payload.address
   def hit(a: Int): Bool = cmd.valid && addr === a
 
-  val outParamValid = hit(fireAddr)
-  if (pulseNum > 1) when(outParamValid) { outId := cmd.payload.data(0, log2Up(pulseNum) bits).asUInt }
+  // A play beat is a startTime write and a fire in one: the entry index rides in the address (the
+  // data word is the full-width start time), and both registers are written on this beat — so the
+  // fired entry reaches the generator together with its own start time, exactly as a startTime write
+  // followed by a fire does.
+  val playHit       = cmd.valid && addr(log2Up(playAtAddr))
+  val outParamValid = hit(fireAddr) || playHit
+  if (pulseNum > 1) when(outParamValid) {
+    outId := Mux(playHit, addr(2, log2Up(pulseNum) bits), cmd.payload.data(0, log2Up(pulseNum) bits).asUInt)
+  }
 
-  val explicitStartWrite = hit(startTimeAddr)   // also gates the fire auto-advance below (explicit wins)
+  val explicitStartWrite = hit(startTimeAddr) || playHit   // also gates the fire auto-advance below (explicit wins)
   when(explicitStartWrite)   { startTime   := cmd.payload.data(0, timeWidth bits).asUInt }
   when(hit(dcOffsetAddr))    { dcOffset    := field(w).asSInt }
   when(hit(phaseOffsetAddr)) { phaseOffset := field(w).asSInt }

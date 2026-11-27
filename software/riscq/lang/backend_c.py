@@ -1,8 +1,9 @@
 """IR -> C: a single readable main.c.
 
-Unbound params become `volatile int32_t RQ_PARAM name = 0;` globals and input Arrays
-`volatile int32_t name[N] RQ_PARAM = {0};` — RQ_PARAM pins them into .data so pre-run host
-writes survive start.S zeroing .bss (the M1 gotcha). Each live ParamTable becomes a
+Unbound `export[int]` params become `volatile int32_t RQ_PARAM name = 0;` globals and input
+Arrays `volatile int32_t name[N] RQ_PARAM = {0};` — RQ_PARAM pins them into .data so pre-run host
+writes survive start.S zeroing .bss (the M1 gotcha). A kernel called from a kernel becomes an
+always-inlined C function ahead of `main`, one per call. Each live ParamTable becomes a
 host-retunable `.data` `volatile struct rq_slot name[count] RQ_PARAM = {0};` (riscq.run fills
 it). Output Arrays are plain `.bss` globals (the kernel writes them). Locals are int32_t
 (pointers: volatile int32_t *); control flow maps 1:1; calls emit verbatim by name. There is
@@ -26,9 +27,15 @@ def emit(kir: ir.KernelIR) -> str:
     return _Emitter(kir).emit()
 
 
+def _literal(e):
+    """A pinned parameter emits as its literal (ir.Param)."""
+    return ir.Const(e.value) if isinstance(e, ir.Param) and e.value is not None else e
+
+
 class _Emitter:
     def __init__(self, kir: ir.KernelIR):
         self.k = kir
+        self.file = kir.src_file      # the python file #line points into (a called kernel's own)
         self.lines: list[str] = []
 
     def emit(self) -> str:
@@ -65,11 +72,10 @@ class _Emitter:
                 w(f"static volatile int32_t *const {n} = "
                   f"(volatile int32_t *)(RQ_HOSTWIN + {off});  /* {size} words */")
         w("")
+        for f in k.functions:
+            self.function(f)
         w("int main(void) {")
-        for n, ty in k.locals.items():
-            w(f"    volatile int32_t *{n};" if ty == "ptr" else f"    int32_t {n};")
-        if k.locals:
-            w("")
+        self._locals(k.locals, k.local_arrays)
         for s in k.body:
             self.stmt(s, 1)
         w("")
@@ -77,10 +83,38 @@ class _Emitter:
         w("}")
         return "\n".join(self.lines) + "\n"
 
+    def _locals(self, locals: dict, arrays: dict):
+        for n, ty in locals.items():
+            self.lines.append(f"    volatile int32_t *{n};" if ty == "ptr" else f"    int32_t {n};")
+        for n, size in arrays.items():       # plain storage: constant indices are registers
+            self.lines.append(f"    int32_t {n}[{size}];")
+        if locals or arrays:
+            self.lines.append("")
+
+    def function(self, f: ir.Function):
+        """A called kernel: a C function with the call's compile-time arguments folded in, always
+        inlined — whether a helper costs a call must not depend on how many places use it."""
+        w = self.lines.append
+        ctype = {"int": "int32_t ", "ptr": "volatile int32_t *", "lptr": "int32_t *"}
+        params = ", ".join(ctype[ty] + n for n, ty in f.params) or "void"
+        w(f"/* @kernel '{f.kernel}' ({f.src_file}:{f.def_line}) */")
+        w(f"static inline __attribute__((always_inline)) "
+          f"{'void' if f.ret is None else 'int32_t'} {f.name}({params}) {{")
+        self._locals(f.locals, f.local_arrays)
+        self.file = f.src_file
+        for s in f.body:
+            self.stmt(s, 1)
+        if f.ret is not None:
+            self._mark(f.ret_line)
+            w(f"    return {self.ex(f.ret)};")
+        w("}")
+        w("")
+        self.file = self.k.src_file
+
     # ── statements ──
 
     def _mark(self, line: int):
-        self.lines.append(f'#line {line} "{self.k.src_file}"')
+        self.lines.append(f'#line {line} "{self.file}"')
 
     def stmt(self, s, ind: int):
         pad = "    " * ind
@@ -92,8 +126,9 @@ class _Emitter:
             w(f"{pad}{self.ex(s.call)};")
         elif isinstance(s, ir.For):
             v = s.var.name
-            if isinstance(s.step, ir.Const):
-                cmp = "<" if s.step.value > 0 else ">"
+            step = _literal(s.step)
+            if isinstance(step, ir.Const):
+                cmp = "<" if step.value > 0 else ">"
                 cond = f"{v} {cmp} {self.ex(s.stop, 8)}"
             else:  # runtime step: direction decided per evaluation, like the bounds
                 cond = (f"{self.ex(s.step, 8)} >= 0 ? {v} < {self.ex(s.stop, 8)} "
@@ -126,6 +161,7 @@ class _Emitter:
     # ── expressions (prec = the binding strength the context requires) ──
 
     def ex(self, e, prec: int = 0) -> str:
+        e = _literal(e)
         if isinstance(e, ir.Const):
             if e.cname:
                 return e.cname
@@ -141,6 +177,8 @@ class _Emitter:
             return f"({s})" if prec > 9 else s
         if isinstance(e, ir.Not):
             return f"!{self.ex(e.operand, _ATOM)}"
+        if isinstance(e, ir.Inv):
+            return f"~{self.ex(e.operand, _ATOM)}"
         if isinstance(e, ir.BinOp):
             p = _PREC[e.op]
             s = f"{self.ex(e.lhs, p)} {_COP.get(e.op, e.op)} {self.ex(e.rhs, p + 1)}"

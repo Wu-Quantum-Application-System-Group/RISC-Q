@@ -19,11 +19,19 @@ import spinal.lib.bus.tilelink.fabric.Node
  * Get/read is supported here — channel reports (the readout decoder result) return on a separate up-`Flow`
  * into a core-local [[ReadoutResultSink]], and the control-block reads are core-local.
  *
+ * **In-stream wait.** A store to node `waitNode` is a marker,
+ * not a write: the bridge consumes it (nothing goes down the link) and holds every put behind it until
+ * `time` has reached the marker's data word. Software paces a channel's pushes with it instead of
+ * stopping the CPU on a halting read. While it holds, the bridge takes no `a` beat and returns no ack,
+ * so the stores queue in the bus pipes and the CPU's store buffer and the CPU stalls when those fill.
+ *
  * @param putAddrWidth byte-address width of the put window (the `Put.address` field).
+ * @param waitNode     the node whose stores are wait markers (`SocSpecMap.waitNode`).
  */
-case class PutBridge(putAddrWidth: Int) extends Area {
-  val up  = Node.up()
-  val cmd = Flow(Put(putAddrWidth))   // ordered posted-write stream → far-side demux
+case class PutBridge(putAddrWidth: Int, waitNode: Int) extends Area {
+  val up   = Node.up()
+  val cmd  = Flow(Put(putAddrWidth))   // ordered posted-write stream → far-side demux
+  val time = UInt(32 bits)             // the core's copy of the batch time (the parent drives it)
 
   val logic = Fiber build new Area {
     // write-only window: advertise only single-word Put (no Get) so the fabric never routes a read here.
@@ -42,8 +50,26 @@ case class PutBridge(putAddrWidth: Int) extends Area {
     val bus = up.bus
     // local 1-cycle AccessAck (mirrors SlaveFactory's `bus.d << rspAsync.stage()`).
     val rsp = cloneOf(bus.d)
-    bus.a.ready  := rsp.ready
-    rsp.valid    := bus.a.valid
+
+    // in-stream wait. A marker taken at cycle c loads `deadline`; `late` is the registered compare, so
+    // it sees the new deadline at c+2 and `fresh` covers c+1. A marker whose time has passed therefore
+    // costs the stream one idle cycle. The signed distance is wrap-safe (as `TimeMemMap.waitTimeCmp`).
+    val isWait   = (bus.a.address >> 16) === waitNode
+    val waitFire = bus.a.fire && isWait
+    val deadline = Reg(UInt(32 bits))
+    val waiting  = RegInit(False)
+    val fresh    = RegNext(waitFire) init False
+    val late     = RegNext((deadline - time).asSInt > 0)
+    val hold     = waiting && (fresh || late)
+    when(waitFire) {
+      waiting  := True
+      deadline := bus.a.data.asUInt
+    } elsewhen (!fresh && !late) {
+      waiting := False
+    }
+
+    bus.a.ready  := rsp.ready && !hold
+    rsp.valid    := bus.a.valid && !hold
     rsp.opcode   := Opcode.D.ACCESS_ACK()
     rsp.param    := 0
     rsp.source   := bus.a.source
@@ -54,7 +80,7 @@ case class PutBridge(putAddrWidth: Int) extends Area {
     bus.d << rsp.stage()
 
     // posted write out: one Put per accepted TileLink Put, in order (single path = no reordering).
-    cmd.valid           := bus.a.fire
+    cmd.valid           := bus.a.fire && !isWait
     cmd.payload.address := bus.a.address.resize(putAddrWidth)
     cmd.payload.data    := bus.a.data
   }

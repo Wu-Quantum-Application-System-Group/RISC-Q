@@ -12,7 +12,7 @@ import riscq.soc.link.{EventLink, Put}
  * over-predicts and a 14q build costs hours; this reproduces what the core actually sees in
  * [[PulseTableSoc]]:
  *
- *   - the SoC core config: the congestion-lean lever stack + `fetchLatency = 4` +
+ *   - the SoC core config: the congestion-lean lever stack + `fetchLatency = 5` +
  *     `fetchPcWidth` over the 16 KiB `memDepth = 4096` — the geometry the core's timing constants
  *     are tuned for;
  *   - the URAM `mem` (floats out of the X0 band — no URAM column there);
@@ -34,7 +34,7 @@ object CoreBandBench {
   /** The SoC's per-core lever stack (as in PulseTableSoc), hoisted so [[GenCoreBandBench]] can
    *  overlay env-knob overrides without duplicating it. */
   def defaultCoreParam: RiscqParam = RiscqParam(gshareMem = true, csrWarl = true,
-    aluNoFastForward = true, aluResultOneHot = true, pcRegMaxFanout = 16)
+    aluNoFastForward = true, aluResultOneHot = true, pcRegMaxFanout = 16, storeNoRsp = true)
 }
 
 case class CoreBandBench(
@@ -57,7 +57,7 @@ case class CoreBandBench(
       }
 
     // the SoC's exact per-core config (PulseTableSoc.riscqArea.cp)
-    val cp = coreParam.copy(fetchPcWidth = Some(log2Up(memDepth) + 2), fetchLatency = 4)
+    val cp = coreParam.copy(fetchPcWidth = Some(log2Up(memDepth) + 2), fetchLatency = 5)
 
     val riscvSoc = RiscvSoc(plugins = cp.plugins(), riscqCd = riscqCd,
       readoutAccWidth = readoutAccWidth, memDepth = memDepth)

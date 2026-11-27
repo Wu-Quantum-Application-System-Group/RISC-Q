@@ -136,12 +136,15 @@ SoC fields `linkPipe`, `hostwin_bits`, `rob_depth`, `adc_pipe`, `dac_num`/`adc_n
   a sim can schedule pulses without a CPU program. In the real SoC the CPU is the sole `dBus` master.
 - **`coreParam`** — the RISC-V plugin config replicated across all cores (each core's `fetchPcWidth`
   follows its `mem_depth` and its `withMul` its `with_mul`); defaults to the verified timing-closure stack
-  (every flag RVLS-bit-exact). See [`RISCV.md`](../riscv/RISCV.md).
+  plus non-halting stores (`storeNoRsp`; every flag RVLS-bit-exact). The SoC also sets `fetchLatency = 5`: a fetch in
+  [`RiscvSoc`](RiscvSoc.md) returns after 5 cycles (a pipe stage each way and the UltraRAM's 3-cycle
+  read), and the fetch pipeline needs that many slots to deliver an instruction every cycle. See
+  [`RISCV.md`](../riscv/RISCV.md).
 - **per-channel `interp`** (spec) — envelope interpolation factors that shrink the widest BRAM banks.
 - **`adc_pipe`** (spec, default 3) — the RFDC-edge ADC pipe depth, set per build in the config JSON.
   (The param-buffer distributed RAM, the dcOffset MAX_FANOUT cap and the queue lean-pop are baked into
   `PulseParamBuffer`/`TimedQueue`; the registered head (`regHead`) is a
-  [TimedQueue](../dsp/TimedQueue.md)-level option, no longer plumbed through the SoC.)
+  [TimedQueue](../dsp/TimedQueue.md)-level option the SoC does not plumb.)
 
 ## RTL generation
 

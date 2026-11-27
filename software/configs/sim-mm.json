@@ -7,7 +7,7 @@
     "hostwin_bits": 24,
     "rob_depth": 1024,
     "adc_pipe": 3,
-    "core_defaults": {"mem_depth": 4096, "with_mul": true, "queue_depth": 4},
+    "core_defaults": {"mem_depth": 4096, "with_mul": true, "queue_depth": 32},
     "cores": [
         {"name": "q0", "role": "qubit", "channels": [
             {"name": "gate",      "kind": "pulse", "dac": 0,  "slots": 8, "env_depth": 1024, "interp": 4},

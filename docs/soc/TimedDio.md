@@ -37,8 +37,8 @@ opaque to it), reading its slot fields as digital ones:
 | `env` (`table[i]+8`) | unused (written 0) |
 | `dur` (`table[i]+12`) | how long the entry holds, in batches — the `startTime` auto-advance step |
 
-So `fire`@0, `startTime`@0x4100, `init_pulse_params`, `set_start`, `play` and the auto-advance all drive
-it unchanged: a TTL train is one `play` + N−1 bare `fire`s, exactly like a pulse train, and the absolute
+So `fire`@0, `startTime`@0x4100, `playAt`@0x8000, `init_pulse_params`, `set_start`, `play` and the
+auto-advance all drive it unchanged: a TTL train is one `play` + N−1 bare `fire`s, exactly like a pulse train, and the absolute
 schedule follows the same per-buffer `startTime` contract ([ARCH](ARCH.md)).
 
 ### The scheduled output update
@@ -51,8 +51,9 @@ only ever schedules by lead time.
 
 **Two limits, shared with the pulse channels:**
 
-- at most `queueDepth` entries scheduled ahead (the core's `queue_depth`, 4 by default) — a push into a
-  full queue is silently **dropped**, so pace long trains (the `riscq.cal.base.TRAIN_AHEAD` idiom);
+- at most `queueDepth` entries scheduled ahead (the core's `queue_depth`: 32 in every build config, 4
+  when a config omits it) — a push into a full queue is silently **dropped**, so pace long trains
+  (rule R4 of `riscq.cal.sequence`);
 - the queue pops at most **every other cycle**, so the shortest `dur` of an entry followed by another is
   **2 batches**.
 
@@ -84,7 +85,7 @@ Playing is the generic set — `init_pulse_params`, `set_start`, `play`, `fire`.
 
 **Python.** `riscq.lang.DioTable(channel, {name: (mask, value, dur_batches)})` is the channel's slot
 table: bound and played exactly like a `ParamTable` (`init_pulse_params(ttl.pulses)`,
-`play(ttl, ttl["on"], t)`), and `ttl.sink` folds to the channel's event-sink base
+`play(ttl.ch, ttl["on"], t)`), and `ttl.sink` folds to the channel's event-sink base
 (`pop_event(ttl.sink)`). `SocMap.sinks(core)` lists `(channel, sink kind, base)` per reporting channel
 and emits `RQ_SINK_<NAME>` into `riscq_map.h`. On the co-sim bench, `drv.sim.dio_capture_arm(name,
 n_batches)` / `dio_capture_get(handle)` capture the output port per batch and `drv.sim.dio_set(name,

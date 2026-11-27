@@ -79,7 +79,7 @@ def res_fidelity(iq0: np.ndarray, iq1: np.ndarray, phase: float) -> float:
 
     It works out when the two responses are antipodal (a flat readout tone, `m1 = −m0`) or conjugate
     (a dispersive resonator probed AT `f_r`) — in both the midpoint is on the imaginary axis once the
-    axis is rotated onto the real one. Probed OFF resonance it does not: for the QubiC cross-check scenario at
+    axis is rotated onto the real one. Probed OFF resonance it does not: for a probe at
     `f_r + 1.5 MHz` the rotated midpoint sits at 0.44 against a half-separation of 0.35, so BOTH
     clusters land on the +real side and the `res` bit stops discriminating while the host classifier
     is untouched (measured 0.66 against qcal's 0.998).

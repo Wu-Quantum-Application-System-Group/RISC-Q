@@ -35,7 +35,7 @@ object GenPulseTableSocJson extends App {
     // the registered TimedQueue head is a TimedQueue-level option, no longer plumbed through the SoC.
     // `withMul` is per core, from the spec.
     coreParam = RiscqParam(gshareMem = true, csrWarl = true,
-      aluNoFastForward = true, aluResultOneHot = true, pcRegMaxFanout = 16),
+      aluNoFastForward = true, aluResultOneHot = true, pcRegMaxFanout = 16, storeNoRsp = true),
     vivado = vivadoMode)
 
   // vivado mode: LUT6 packing + the companion ClockInterface.v BUFG wrapper, matching GenPulseTableSocVivado.

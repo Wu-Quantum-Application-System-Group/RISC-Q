@@ -25,7 +25,7 @@ import numpy as np
 import pytest
 
 from riscq import run as rq
-from riscq.lang import Array, ParamTable, compile_kernel, kernel
+from riscq.lang import Array, ParamTable, compile_kernel, comptime, export, kernel
 from riscq.map import LEAD, READOUT_LEAD, pack16
 from riscq.pulses import Pulse, envelopes, units
 
@@ -55,12 +55,12 @@ def demod_table(n: int) -> ParamTable:
 # ── kernels ──
 
 @kernel
-def k_read_once(demod: ParamTable, out: Array, code: int):
+def k_read_once(demod: comptime[ParamTable], out: export[Array], code: export[int]):
     """Play the demod carrier, arm one readout window, block for the result, record res/real/imag."""
     init_pulse_params(demod.pulses)  # noqa: F821  (program the square demod pulse)
-    set_freq(demod, code)  # noqa: F821  (demod carrier freq — ADC-rate code, set once)
+    set_freq(demod.ch, code)  # noqa: F821  (demod carrier freq — ADC-rate code, set once)
     t = now() + LEAD  # noqa: F821
-    play(demod, demod["sq"], t)  # noqa: F821  (play the demod carrier — its window IS the readout)
+    play(demod.ch, demod["sq"], t)  # noqa: F821  (play the demod carrier — its window IS the readout)
     wait_until(t + READOUT_LEAD)  # noqa: F821  (past the window's opening ⇒ read_res returns THIS shot)
     out[0] = read_res()  # noqa: F821  (HALTS until the integral settles)
     out[1] = read_real()  # noqa: F821
@@ -68,8 +68,9 @@ def k_read_once(demod: ParamTable, out: Array, code: int):
 
 
 @kernel
-def k_feedback(gate: ParamTable, demod: ParamTable, out: Array, code: int, gap: int,
-               excited: int, maxit: int):
+def k_feedback(gate: comptime[ParamTable], demod: comptime[ParamTable], out: export[Array],
+               code: export[int], gap: export[int], excited: export[int],
+               maxit: export[int]):
     """Active reset: while the readout still reads EXCITED, play an x180 and re-measure. Returns the
     number of correction pulses in out[0]. The demod carrier is RE-PLAYED (a short carrier matched to
     the window) before each readout — one launch per shot, so the demod is exercised as a normal
@@ -77,11 +78,11 @@ def k_feedback(gate: ParamTable, demod: ParamTable, out: Array, code: int, gap: 
     # set up + play the demod and arm the FIRST readout before the gate setup, so the first read has
     # the same instruction timing (hence demod phase) as the k_read_once demod_cal was measured with.
     init_pulse_params(demod.pulses)  # noqa: F821
-    set_freq(demod, code)  # noqa: F821
+    set_freq(demod.ch, code)  # noqa: F821
     t = now() + LEAD  # noqa: F821
-    play(demod, demod["sq"], t)  # noqa: F821  (demod carrier for the first readout — firing it IS the readout)
+    play(demod.ch, demod["sq"], t)  # noqa: F821  (demod carrier for the first readout — firing it IS the readout)
     init_pulse_params(gate.pulses)  # noqa: F821  (gate setup — does not disturb the scheduled readout)
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     wait_until(t + READOUT_LEAD)  # noqa: F821  (past the first window's opening, before read_res)
     count = 0
     while read_res() == excited:  # noqa: F821  (HALTS each iteration until the window settles)
@@ -89,10 +90,10 @@ def k_feedback(gate: ParamTable, demod: ParamTable, out: Array, code: int, gap: 
         if count > maxit:
             break
         tp = now() + LEAD  # noqa: F821
-        play(gate, gate["x180"], tp)  # noqa: F821
+        play(gate.ch, gate["x180"], tp)  # noqa: F821
         wait_until(tp + gate["x180"].dur + gap)  # noqa: F821
         tr = now() + LEAD  # noqa: F821
-        play(demod, demod["sq"], tr)  # noqa: F821  (RE-PLAY the demod carrier for this shot)
+        play(demod.ch, demod["sq"], tr)  # noqa: F821  (RE-PLAY the demod carrier for this shot)
         wait_until(tr + READOUT_LEAD)  # noqa: F821  (past this window's opening, before the next read_res)
     out[0] = count
 
@@ -233,25 +234,25 @@ def test_feedback_active_reset(cosim, demod_cal):
 # ── 5. demod multi-launch: re-play the demod carrier once per shot within one program ──
 
 @kernel
-def k_read_five(demod: ParamTable, out: Array, code: int):
+def k_read_five(demod: comptime[ParamTable], out: export[Array], code: export[int]):
     """5 readouts in one program, the demod carrier re-played (set_start+fire) before each."""
     init_pulse_params(demod.pulses)  # noqa: F821
-    set_freq(demod, code)  # noqa: F821
+    set_freq(demod.ch, code)  # noqa: F821
     # 5 measured shots, demod re-played before each
     t0 = now() + LEAD  # noqa: F821
-    play(demod, demod["sq"], t0); wait_until(t0 + READOUT_LEAD); read_res()  # noqa: F821
+    play(demod.ch, demod["sq"], t0); wait_until(t0 + READOUT_LEAD); read_res()  # noqa: F821
     out[0] = read_real(); out[1] = read_imag()  # noqa: F821
     t1 = now() + LEAD  # noqa: F821
-    play(demod, demod["sq"], t1); wait_until(t1 + READOUT_LEAD); read_res()  # noqa: F821
+    play(demod.ch, demod["sq"], t1); wait_until(t1 + READOUT_LEAD); read_res()  # noqa: F821
     out[2] = read_real(); out[3] = read_imag()  # noqa: F821
     t2 = now() + LEAD  # noqa: F821
-    play(demod, demod["sq"], t2); wait_until(t2 + READOUT_LEAD); read_res()  # noqa: F821
+    play(demod.ch, demod["sq"], t2); wait_until(t2 + READOUT_LEAD); read_res()  # noqa: F821
     out[4] = read_real(); out[5] = read_imag()  # noqa: F821
     t3 = now() + LEAD  # noqa: F821
-    play(demod, demod["sq"], t3); wait_until(t3 + READOUT_LEAD); read_res()  # noqa: F821
+    play(demod.ch, demod["sq"], t3); wait_until(t3 + READOUT_LEAD); read_res()  # noqa: F821
     out[6] = read_real(); out[7] = read_imag()  # noqa: F821
     t4 = now() + LEAD  # noqa: F821
-    play(demod, demod["sq"], t4); wait_until(t4 + READOUT_LEAD); read_res()  # noqa: F821
+    play(demod.ch, demod["sq"], t4); wait_until(t4 + READOUT_LEAD); read_res()  # noqa: F821
     out[8] = read_real(); out[9] = read_imag()  # noqa: F821
 
 

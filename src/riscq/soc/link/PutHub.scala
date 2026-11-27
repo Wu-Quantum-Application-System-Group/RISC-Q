@@ -35,8 +35,10 @@ case class HubBeat(cores: Int) extends Bundle {
  * forwarded frame leaves in consumption order (the lane is one ordered stream, the release frames
  * of a barrier follow the arrival that completed it), so a member that sees a release has already
  * seen every board bit published before that member's own arrival — on either board. A beat
- * into a full per-source queue is dropped (posted semantics; a core cannot issue puts faster than
- * one per few cycles against a worst-case round-robin wait of `cores + 1` cycles).
+ * into a full per-source queue is dropped (posted semantics; a core issues puts at one per two
+ * cycles at most — its own store rate, the `PostedStoreShim` pipelines them — against a worst-case
+ * round-robin wait of `cores + 1` cycles, so the queue covers the few system puts a program issues
+ * between two halting reads).
  *
  * ==Pipeline (500 MHz)==
  * Every source queue feeds a register; the round-robin **grant** is one stage and the payload **mux**

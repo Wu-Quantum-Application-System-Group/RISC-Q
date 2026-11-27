@@ -7,7 +7,8 @@ Same SoC (`PulseTableSoc`, 14 cores), same **floorplan** (cores → X0 Y3–Y7 b
 IP in a Vivado block design alongside the **Zynq UltraScale+ PS + RF Data Converter + AXI SmartConnect**,
 with real **ClockInterface BUFG** clocking from the board LVDS clocks and the real host-released reset.
 
-**Purpose — evaluate the difference.** The OOC bench (`../riscvsoc`) reports `dspClk` WNS ≈ **−0.156 ns**
+**Purpose — the board image, and its difference from the bench.** This flow builds the programmable
+ZCU216 image (`PulseTableSoc.bit` + `PulseTableSoc.xsa`). The OOC bench (`../riscvsoc`) reports `dspClk` WNS ≈ **−0.156 ns**
 for the SoC *in isolation* with synthetic port clocks. This flow puts the identical SoC + floorplan into
 the full ZCU216 image. The gap between the two WNS numbers is the **block-design / real-device penalty**:
 the PS + RFDC sharing the die, BUFG clock insertion, the SmartConnect routing, and the fact that the SoC
@@ -38,23 +39,37 @@ RISCQ_CONFIG=software/configs/x6y3.json ./build-riscvsoc-bd.sh   # a different S
 ./close-incremental.sh                       # then: the incremental TimingClosure pass on that build
 ```
 
-**Re-build, 8 cores (2026-09-18, `x6y3.json` + the wrap-safe `waitTimeCmp` — [SOC_TIPS](../../docs/soc/SOC_TIPS.md) §5):**
-`RISCQ_CONFIG=software/configs/x6y3.json RISCQ_PROJ_NAME=x6y3-bd-wrapfix ./build-riscvsoc-bd.sh` meets
-timing first pass again: dspClk **+0.005 ns** / 0 failing of 844 208 endpoints (WHS +0.010), all
-constraints met, XSA at `build/x6y3-bd-wrapfix/PulseTableSoc.xsa`. Tighter than the 2026-09-15 +0.037
-(the router dipped to −0.008 before its final pass recovered it), so treat a re-run of this tree as
-marginal-but-closing rather than comfortable.
+Outputs land in `<repo>/build/riscvsoc-bd/` (git-ignored): the generated RTL, `timing_impl.rpt` /
+`util_impl.rpt` (the headline WNS/TNS + per-pblock utilisation), `cones_impl.rpt` / `cones_paths.tsv`
+(`../report-cones.tcl`), `PulseTableSoc.bit` + `PulseTableSoc.xsa` (unless `RISCQ_RUN_BITSTREAM=0`), the BD,
+the `*.runs/` and `vivado.log`.
+The driver echoes the impl WNS/TNS at the end. Compare that WNS to the `../riscvsoc` OOC number. Set
+`RISCQ_PROJ_NAME=<name>` to build into `<repo>/build/<name>` instead (parallel designs).
 
-**Result of record, 8 cores (2026-09-15, `x6y3.json`, same tree — put-network hub + the channel-list
-spec):** `RISCQ_CONFIG=software/configs/x6y3.json RISCQ_PROJ_NAME=x6y3-bd ./build-riscvsoc-bd.sh`
-**meets timing first pass, no incremental close needed**: dspClk **+0.037 ns** / 0 failing of 779 428
-endpoints (WHS +0.009), `clk_pl_0` +2.205, `hostClk` +3.422, "All user specified timing constraints
-are met". ~82 min wall; LUT 29 %, FF 27 %, BRAM 18 %, URAM 10 %, DSP 38 %. The 8 cores take the same
-X0 bands the 14q floorplan defines (`RISCQ_ROW`/`RISCQ_PERROW` defaults, cores 0–7 → X0Y3 band 0 …
-X0Y5 band 1), so nothing but `RISCQ_CONFIG` changes — six fewer cores competing for the column is
-the likely reason this closes where 14q needs `close-incremental.sh`.
+### Results of record
 
-**Result of record (2026-09-14, `zcu216-14q.json` with the put-network hub):**
+The firmware of this tree needs a bitstream built from it: `play()` and `hold_puts_until` write
+registers older RTL does not decode (an older bridge forwards the hold marker instead of holding).
+The 8-core result is this tree's RTL; the 1- and 14-core results were built on an earlier tree (the
+14-core one with 4-deep timed queues, before the configs moved to 32) and stand as those configs'
+last timing — rebuild before loading them on a board.
+
+**8 cores (`x6y3.json`, this tree):**
+`RISCQ_CONFIG=software/configs/x6y3.json RISCQ_PROJ_NAME=x6y3 RISCQ_RUN_BITSTREAM=0 ./build-riscvsoc-bd.sh`
+meets timing first pass, no incremental pass: dspClk **+0.008 ns**, 0 failing endpoints (WHS +0.004).
+Margins this thin move by more than their size from one netlist to the next.
+The 8 cores take the same X0 bands the 14q floorplan defines (`RISCQ_ROW`/`RISCQ_PERROW` defaults,
+cores 0–7 → X0Y3 band 0 … X0Y5 band 1), so nothing but `RISCQ_CONFIG` changes — six fewer cores
+competing for the column is the likely reason this closes where 14q needs `close-incremental.sh`.
+
+**1 core on the slab fridge wiring (`victor-1q.json`):**
+`RISCQ_CONFIG=software/configs/victor-1q.json RISCQ_PROJ_NAME=victor-1q ./build-riscvsoc-bd.sh` meets
+timing first pass: dspClk **+0.083 ns** / 0 failing of 99 470 endpoints (WHS +0.010), `clk_pl_0` +2.743,
+`hostClk` +5.829, all constraints met. ~17 min wall; LUT 6.7 %, FF 4.8 %, BRAM 3.7 %, URAM 1.3 %,
+DSP 4.8 %. Gate on DAC 0, readout drive on DAC 3, demod on ADC 10, a 4096-row trace; the one core
+takes X0Y3 band 0.
+
+**14 cores (`zcu216-14q.json`):**
 `build-riscvsoc-bd.sh` lands at dspClk **−0.015 ns** (86 failing endpoints, all core-internal and
 pulse-buffer paths); `close-incremental.sh` — `inc/incr-close.tcl`, an incremental re-implementation
 seeded by that run's own routed checkpoint with `read_checkpoint -incremental … -directive
@@ -62,13 +77,6 @@ TimingClosure` — closes it at **0.000 ns / 0 failing endpoints** (`clk_pl_0` +
 async group +0.02), `routed_incr.dcp` being the closed design. Placer directives alone did not close it
 (`Explore` −0.106, `AltSpreadLogic_high` −0.040, `ExtraTimingOpt` −0.123); an AggressiveExplore
 phys_opt alone reproduced −0.015 exactly (the flow is deterministic).
-
-Outputs land in `<repo>/build/riscvsoc-bd/` (git-ignored): the generated RTL, `timing_impl.rpt` /
-`util_impl.rpt` (the headline WNS/TNS + per-pblock utilisation), `cones_impl.rpt` / `cones_paths.tsv`
-(`../report-cones.tcl`), `PulseTableSoc.bit` + `PulseTableSoc.xsa` (unless `RISCQ_RUN_BITSTREAM=0`), the BD,
-the `*.runs/` and `vivado.log`.
-The driver echoes the impl WNS/TNS at the end. Compare that WNS to the `../riscvsoc` OOC number. Set
-`RISCQ_PROJ_NAME=<name>` to build into `<repo>/build/<name>` instead (parallel designs).
 
 ## Files
 
@@ -82,6 +90,7 @@ This flow is **self-contained** — everything it needs lives in this directory 
 | `inc/{config,create-project,package-ip,bd-build,bd-finalize,rfdc-config,rfdc-connect,run}.tcl` | the BD assembly: project, IP packaging, PS + RFDC + SmartConnect, synth + impl |
 | `constraints-zcu216.xdc` | ZCU216 pin/clock constraints (added to the BD wrapper) |
 | `constraints-wr.xdc` | White Rabbit GTY/SFP0 constraints, added only when the config sets `with_white_rabbit` |
+| `constraints-rfb.xdc` | QICK RF-board (RF board v2) control-line pins, added only in `RISCQ_RFB=1` builds |
 | `pblocks-bd.tcl` | the floorplan ported into the block-design hierarchy |
 | `close-incremental.sh` + `inc/incr-close.tcl` | the optional incremental `TimingClosure` pass on a finished build (`timing_incr.rpt`, `routed_incr.dcp`) |
 
@@ -96,6 +105,9 @@ The driver selects the floorplan + core retiming through two `inc/run.tcl` hooks
 Handled by `build-riscvsoc-bd.sh`: `RISCQ_VIVADO_BIN`, `RISCQ_CONFIG` (`software/configs/zcu216-14q.json`),
 `RISCQ_SKIP_GEN`, `RISCQ_PROJ_NAME` (`riscvsoc-bd`), `RISCQ_RUN_BITSTREAM` (`1` = bitstream + XSA; `0` =
 impl only), `RISCQ_PLACE_DIRECTIVE` (`ExtraNetDelay_high`).
+
+Read by `inc/bd-build.tcl`: `RISCQ_RFB` (`1` = add an AXI GPIO for the QICK RF board's attenuator /
+filter / board-select lines, `rfb_o`/`rfb_i`, driven from the ARM by `software/riscq/board/rfboard.py`; default off).
 
 Read by `inc/run.tcl`: `RISCQ_PHYSOPT_DIRECTIVE` (both phys_opt passes, e.g. `AggressiveExplore`),
 `RISCQ_CSET_THRESH` (control-set threshold on the SoC's IP synth run; default off).

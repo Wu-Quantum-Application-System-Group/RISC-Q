@@ -11,7 +11,7 @@ import pytest
 
 from riscq.cal.batched import COUNTS
 from riscq.cal.cals import (JAZZ, CZRPE, CZAmpFreqSweep, CZAmplitude, CZFrequency, CZSweep,
-                            LocalPhases, RelativePhase, RPEAmplitude, RPEFrequency, RPEPhase,
+                            LocalPhases, RelativePhase, RPEAmplitude, RPEFrequency, RPEPhase, RPEX90,
                             SpectatorPhase)
 from riscq.cal.cals.twoqubit import QUAD
 from riscq.cal.analysis.rpe import vz_correction, wrap
@@ -233,7 +233,7 @@ def test_cz_sandwich_plays_the_shelf_ef_x_on_both_sides(responder):
         _, out = _reader(progs)
         return out
 
-    from riscq.cal.sequence import compile_sequence, emit_header
+    from riscq.cal.sequence import compile_sequence, lower
     cal = CZFrequency(cfg, (0, 1), points=3, shots=4)
     cal.run(r.drv)
     src = {c: p.c_source for c, p in r.setups[0].items()}
@@ -242,9 +242,18 @@ def test_cz_sandwich_plays_the_shelf_ef_x_on_both_sides(responder):
     m = SocMap(SocParams.load(_SIM2Q))
     ax = cal.axes((0, 1), m)
     comp = compile_sequence(cfg, 0, cal._full((0, 1), ax), m, ax, cal.params((0, 1), m))
-    ef = f"{units.freq_to_code(125e6, m.params):#X}".replace("0X", "0x")
-    assert emit_header(comp, 1, None).count(f"set_freq(RF_CH0, {ef});") == 2
-    assert ef not in emit_header(comp, 0, None)
+    ef = (units.freq_to_code(125e6, m.params), ())
+
+    def carriers(core):
+        """Every carrier `core`'s plan sets: at init, and at each retune of a shot."""
+        plan = lower(comp, core, comp.tables.for_core(core), None)
+
+        def walk(ops):
+            return [op.x for op in ops if op.kind == "freq"] + \
+                [c for op in ops for c in walk(op.body)]
+        return [(code, ()) for _, code in plan.init] + walk(plan.shot)
+
+    assert carriers(1).count(ef) == 2 and ef not in carriers(0)
     keys = [(r_.core, r_.key) for r_ in comp.rows]
     assert keys[3] == (1, "qubit/1/EF/x") and keys[-2] == (1, "qubit/1/EF/x")
 
@@ -466,6 +475,49 @@ def test_rpe_phase_recovers_the_planted_axis_tilt(responder):
     cal = RPEPhase(cfg, 0, depths=(1, 2, 4), shots=4096)
     res = cal.run(r.drv)
     assert res.ok and len(r.setups) == 2                            # the direct + the echo images
+    want = vz_correction(omega * math.cos(tilt), omega * math.sin(tilt))
+    assert cal.recovered_tilt[0] == pytest.approx(want, abs=0.01)
+    assert res.proposal["qubit/0/x90/vz"] == pytest.approx([want, want], abs=0.01)
+
+
+def test_rpe_x90_runs_qcal_circuits_and_recovers_both_angles(responder):
+    """`RPEX90` is qcal's `RPE(gate='X90')` circuit list: for eight depths, 15 direct train
+    lengths (d and d+1, duplicates removed) plus 8 × 2 echo reruns = qcal's 31 circuits. One
+    circuit per quadrature: the plant is the circuit's own P(1), and the class pairs the two
+    outcomes as qcal's `analyze_x90` does: the closing X90 ADDS a quarter turn in both circuits,
+    so the echo plant is `d·θ_int + tail·π/2` (the RPEPhase test above plants the echo with the
+    opposite sign, its own balanced-tail convention). The same planted over-rotation and tilt
+    come back as the amplitude correction and the virtual-Z shift."""
+    cfg, m = _sq_cfg()
+    tilt, over = 0.05, 1.02
+    omega = math.pi / 2 * over
+    eps = over - 1.0
+    theta_int = 2 * math.asin(2 * tilt * math.cos(math.pi * eps / 2))
+    r = responder(_SIM2Q)
+    reruns = []
+
+    @r.answer
+    def _(progs, params):
+        out = {}
+        for q, prog in progs.items():
+            b, p = prog.bindings, params.get(q, {})
+            reruns.append(tuple(sorted(p.items())))
+            if "r1" in p:                                           # the echo: (depth, tail)
+                p1 = (1 - math.cos(int(p["r0"]) * theta_int + int(p["r1"]) * math.pi / 2)) / 2
+            else:                                                   # the direct train: n gates
+                p1 = (1 - math.cos(int(p["r0"]) * omega)) / 2
+            out[q] = {"out": counts([p1], b["shots"])}
+        return out
+
+    depths = (1, 2, 4, 8, 16, 32, 64, 128)
+    cal = RPEX90(cfg, 0, depths=depths, shots=4096)
+    assert cal._ns() == (1, 2, 3, 4, 5, 8, 9, 16, 17, 32, 33, 64, 65, 128, 129)
+    res = cal.run(r.drv)
+    assert res.ok and len(r.setups) == 2
+    assert len(set(reruns)) == 31
+    amp = float(cfg["qubit/0/x90/amp"])
+    assert cal.recovered_angle[0] == pytest.approx(omega, rel=0.01)
+    assert res.proposal["qubit/0/x90/amp"] == pytest.approx(amp / over, rel=0.02)
     want = vz_correction(omega * math.cos(tilt), omega * math.sin(tilt))
     assert cal.recovered_tilt[0] == pytest.approx(want, abs=0.01)
     assert res.proposal["qubit/0/x90/vz"] == pytest.approx([want, want], abs=0.01)

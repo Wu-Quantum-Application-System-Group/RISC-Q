@@ -68,8 +68,9 @@ The `-p` startup pokes CSRs riscq doesn't model (`satp`, `pmp*`, `medeleg`/`mide
 trap, riscq accepts each as a **write-ignored / read-zero WARL stub** so the boot code never hits an
 illegal-instruction trap. A stock Spike, however, would *model* those CSRs and so would diverge from
 riscq's stub read-back during [RVLS lock-step](RiscqProbe.md). The fix is to patch rvls with a
-`stub_csr_t` for them (`patches/`) so Spike treats them as the same write-ignore/read-zero stubs.
-`ext/rvls` is a submodule — re-apply the patch and `make` if it resets.
+`stub_csr_t` for them so Spike treats them as the same write-ignore/read-zero stubs. The `ext/rvls`
+submodule's fork already carries the patch; [`patches/`](../../patches/README.md) keeps it for
+re-applying onto upstream rvls and shows how to build `rvls.so`.
 
 ## Verification
 

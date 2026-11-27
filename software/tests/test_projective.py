@@ -32,7 +32,7 @@ import pytest
 
 from riscq import run as rq
 from riscq.cal.base import SEP, gate_sigma
-from riscq.lang import Array, ParamTable, compile_kernel, kernel
+from riscq.lang import Array, ParamTable, compile_kernel, comptime, export, kernel
 from riscq.map import READOUT_LEAD, pack16
 from riscq.pulses import Pulse, envelopes, units
 
@@ -55,24 +55,25 @@ def _tables(m):
 
 
 @kernel
-def k_shots(gate: ParamTable, ro: ParamTable, demod: ParamTable, res_out: Array, iq: Array,
-            code: int, period: int, nshots: int):
+def k_shots(gate: comptime[ParamTable], ro: comptime[ParamTable], demod: comptime[ParamTable],
+            res_out: export[Array], iq: export[Array], code: export[int],
+            period: export[int], nshots: export[int]):
     """N shots of [idle → X90 prep → readout drive + demod → read]. The readout drive (ch1) is the
     projective model's window trigger; firing the demod carrier IS the readout. No reset is needed
     between shots: the collapse leaves a PURE pole and the X90 maps either pole to the equator."""
     init_pulse_params(demod.pulses)  # noqa: F821
-    set_freq(demod, code)  # noqa: F821
+    set_freq(demod.ch, code)  # noqa: F821
     init_pulse_params(ro.pulses)  # noqa: F821
-    set_freq(ro, ro.freq)  # noqa: F821
+    set_freq(ro.ch, ro.freq)  # noqa: F821
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     t_ro = now() + period                          # first grid slot
     k = 0
     for s in range(nshots):
         tpi = t_ro - SEP - gate["x90"].dur  # noqa: F821
-        play(gate, gate["x90"], tpi)  # noqa: F821  X90 → bz=0 superposition
-        play(ro, ro["meas"], t_ro)  # noqa: F821     readout drive (projective window trigger; hardware)
-        play(demod, demod["sq"], t_ro)  # noqa: F821  demod carrier IS the readout
+        play(gate.ch, gate["x90"], tpi)  # noqa: F821  X90 → bz=0 superposition
+        play(ro.ch, ro["meas"], t_ro)  # noqa: F821     readout drive (projective window trigger; hardware)
+        play(demod.ch, demod["sq"], t_ro)  # noqa: F821  demod carrier IS the readout
         wait_until(t_ro + READOUT_LEAD)  # noqa: F821
         res_out[s] = read_res()  # noqa: F821
         iq[k] = read_real()  # noqa: F821

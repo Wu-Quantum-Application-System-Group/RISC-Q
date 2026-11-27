@@ -163,3 +163,23 @@ def test_an_empty_sweep_is_refused_not_raised():
         assert not fit(np.array([]), np.array([])).ok
     # and a mismatched pair, which would otherwise fit whatever numpy broadcast
     assert not fits.fit_linear([0.0, 1.0, 2.0], [1.0, 2.0]).ok
+
+
+def test_fit_hanger_recovers_the_notch():
+    """The slab config of record's resonator: 6614.82 MHz, Qi 3.58e6, Qe 1.34e4 (kappa 0.495
+    MHz), sampled every 122 kHz over 4 MHz — four points per linewidth, as the riscq carrier
+    grid gives — on a sloped background."""
+    f0, qi, qe = 6614.8215e6, 3.58e6, 1.34e4
+    x = f0 - 0.37e6 + np.arange(-16, 17) * 122.07e3
+    q0 = 1 / (1 / qi + 1 / qe)
+    h = 900.0 * (1 - q0 / qe * np.exp(0.2j) / (1 + 2j * q0 * (x - f0) / f0))
+    noise = np.random.default_rng(7).normal(0, 2.0, x.size)     # its own draw: order-independent
+    y = 50.0 + np.abs(h) - 900.0 * (1 - q0 / qe) + 2e-6 * (x - f0) + noise
+    f = fits.fit_hanger(x, y)
+    assert f.ok
+    assert abs(f.value - f0) < 15e3                      # an eighth of the frequency step
+    # the linewidth is what the notch pins; how it splits into Qi and Qe rides on the dip's depth
+    assert abs(f.params["kappa"] / (f0 * (1 / qi + 1 / qe)) - 1) < 0.05
+    assert abs(f.params["qe"] / qe - 1) < 0.3
+    assert not fits.fit_hanger(x[:5], y[:5]).ok          # fewer points than coefficients
+

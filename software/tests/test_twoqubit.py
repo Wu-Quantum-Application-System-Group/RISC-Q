@@ -4,8 +4,8 @@ joint-readout shot-index zip, the layout-aware pulse-list resolvers (`riscq.cal.
 Ramsey-peak / signed-fringe analysis the CZ classes fit with. The cross-core alignment on the real
 3-core co-sim is test_twoqubit_cosim.
 
-Retired by the universal-cal refactor (the one batched kernel replaced the per-class kernels, so
-the tests of those kernels' internals went with them):
+Retired when the one batched kernel replaced the per-class kernels (the tests of those kernels'
+internals went with them):
 
 - `ef_table` / `cz_table` / `cz_drive_table` slot roles, `_cz_cond_progs`' lock-step compile, the
   `k_cz_pop` / `k_cz_local` / `k_ef_*` compile gates and `_sandwich_binds` — there is no per-class
@@ -20,7 +20,6 @@ the tests of those kernels' internals went with them):
 
 import copy
 import math
-import re
 from pathlib import Path
 
 import numpy as np
@@ -639,8 +638,8 @@ def _ef_cfg():
 
 
 def _circuit(prog) -> str:
-    """Which of `Phase`'s circuits a program is, off the include the Experiment's label names."""
-    return re.search(r"seq_Phase_(\w+?)_core", prog.c_source).group(1)
+    """Which of `Phase`'s circuits a program is, off the label its plan carries."""
+    return prog.bindings["seq"].label.split("/", 1)[1]
 
 
 def test_ef_phase_recovers_planted_vz(responder):

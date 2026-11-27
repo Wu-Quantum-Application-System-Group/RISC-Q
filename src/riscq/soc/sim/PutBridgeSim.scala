@@ -21,7 +21,11 @@ import scala.collection.mutable.ArrayBuffer
  *     `{address, data}` (the posted-write stream the far side consumes);
  *   - the address demux routes each beat to the correct sub-window, rebased to that window;
  *   - every store **completes** (the bridge acks locally — `putFullData` blocks on the D channel, so a
- *     missing ack would hang the sim); the ack is structurally 1-cycle (`bus.d << rsp.stage()`).
+ *     missing ack would hang the sim); the ack is structurally 1-cycle (`bus.d << rsp.stage()`);
+ *   - the **in-stream wait**: a store to `SocSpecMap.waitNode` never leaves on the link, and the puts
+ *     behind it leave no earlier than its time and at most a few cycles after — across the 2^32 wrap
+ *     too; a marker already due costs the stream a couple of cycles; nothing is held out of reset with
+ *     `time` in the upper half of its range.
  *
  * Run with `mill runMain riscq.soc.sim.PutBridgeSim`.
  */
@@ -40,8 +44,10 @@ object PutBridgeSim extends App {
         emits = tilelink.M2sTransfers(
           putFull = tilelink.SizeRange(4), putPartial = tilelink.SizeRange(4))))))))
 
-    val bridge = PutBridge(putAddrWidth)
+    val time   = in port UInt(32 bits)
+    val bridge = PutBridge(putAddrWidth, SocSpecMap.waitNode)
     bridge.up at 0 of tlBus.node
+    bridge.time := time
 
     // the ordered posted stream + two demuxed sub-window streams, re-exported for the sim.
     val cmd  = master port cloneOf(bridge.cmd);          cmd  << bridge.cmd
@@ -70,7 +76,13 @@ object PutBridgeSim extends App {
   SimConfig.compile(Dut()).doSim("putBridge", seed = 42) { dut =>
     val cd = dut.clockDomain
     dut.tlBus.node.bus.a.valid #= false
+    // batch time: +1 per cycle, started in the UPPER half of its range — a bridge that compared against
+    // an unarmed deadline would hold the first phase below for 2^31 cycles.
+    var now = BigInt("F0000000", 16)
+    dut.time #= now
     cd.forkStimulus(10)
+    cd.onSamplings { now = (now + 1) & 0xFFFFFFFFL; dut.time #= now }
+    val beatTime = ArrayBuffer[BigInt]()        // `time` at each posted beat, in order
 
     // capture every emitted beat on each stream, in order.
     val cmdBeats  = ArrayBuffer[(BigInt, BigInt)]()
@@ -79,7 +91,10 @@ object PutBridgeSim extends App {
     val sysBeats  = ArrayBuffer[(BigInt, BigInt)]()
     cd.onSamplings {
       if (dut.sys.valid.toBoolean)  sysBeats  += ((dut.sys.payload.address.toBigInt,  dut.sys.payload.data.toBigInt))
-      if (dut.cmd.valid.toBoolean)  cmdBeats  += ((dut.cmd.payload.address.toBigInt,  dut.cmd.payload.data.toBigInt))
+      if (dut.cmd.valid.toBoolean) {
+        cmdBeats += ((dut.cmd.payload.address.toBigInt, dut.cmd.payload.data.toBigInt))
+        beatTime += dut.time.toBigInt
+      }
       if (dut.gate.valid.toBoolean) gateBeats += ((dut.gate.payload.address.toBigInt, dut.gate.payload.data.toBigInt))
       if (dut.ro.valid.toBoolean)   roBeats   += ((dut.ro.payload.address.toBigInt,   dut.ro.payload.data.toBigInt))
     }
@@ -113,8 +128,53 @@ object PutBridgeSim extends App {
     // every beat is accounted for by exactly one output (no leaks, no duplicates).
     assert(gateBeats.size + roBeats.size + sysBeats.size == cmdBeats.size, "routing dropped or duplicated a beat")
 
-    println(s"[PutBridgeSim] PASS  putAddrWidth=$putAddrWidth: ${issued.size} TL stores → ${cmdBeats.size} ordered " +
-      s"Put beats (gate ${gateBeats.size}, readout ${roBeats.size}, system ${sysBeats.size}); all acked locally (no stall).")
+    // ── in-stream wait ──
+    val waitAddr = SocSpecMap.waitNode << 16
+    val slack    = 4                      // cycles a due put may still take to leave (registered compare)
+    def signed(x: BigInt): BigInt = { val m = x & 0xFFFFFFFFL; if (m >= (BigInt(1) << 31)) m - (BigInt(1) << 32) else m }
+
+    /** Issue a marker for `deadline`, then `n` puts; return how late each put left, relative to it. */
+    def heldPuts(deadline: BigInt, n: Int): Seq[BigInt] = {
+      val first = cmdBeats.size
+      agent.putInt(0, waitAddr, (deadline & 0xFFFFFFFFL).toInt)
+      for (i <- 0 until n) agent.putInt(0, gateBase + 0x8000 + 4 * i, 0x1000 + i)
+      cd.waitSampling(4)
+      assert(cmdBeats.size == first + n, s"a wait marker left on the link, or a held put was lost")
+      for (i <- 0 until n) assert(cmdBeats(first + i) == ((BigInt(gateBase + 0x8000 + 4 * i), BigInt(0x1000 + i))), "held puts out of order")
+      (0 until n).map(i => signed(beatTime(first + i) - deadline))
+    }
+
+    // a deadline 60 cycles out: the first put behind it is held to the deadline (the agent issues the
+    // later ones one bus round trip apart, so only the first one's time is the bridge's doing).
+    val ahead = heldPuts(now + 60, 3)
+    assert(ahead.head >= 0 && ahead.head <= slack, s"a held put left $ahead cycles from its deadline")
+
+    // a deadline already passed: nothing is held. (The agent paces its stores at random, so this bounds
+    // a stall, not the cycle count — the one idle cycle a due marker costs is measured on the SoC.)
+    val before = now
+    val past = heldPuts(now - 100, 2)
+    val dueCost = now - before
+    assert(dueCost <= 60, s"a due marker stalled the stream: marker + 2 puts took $dueCost cycles")
+    assert(past.forall(_ > 0))
+
+    while (now < BigInt("FFFFFFD0", 16)) {  // jump the clock to just before the wrap (nothing is held)
+      now = BigInt("FFFFFFD0", 16) - 1; cd.waitSampling()
+    }
+    val wrapped = heldPuts(BigInt(0x20), 2) // the deadline is past the 2^32 wrap
+    assert(wrapped.head >= 0 && wrapped.head <= slack, s"across the wrap a held put left $wrapped cycles from its deadline")
+
+    val t2 = now + 80
+    val first = cmdBeats.size
+    agent.putInt(0, waitAddr, ((now + 30) & 0xFFFFFFFFL).toInt)   // two markers in a row: the later one rules
+    val twice = heldPuts(t2, 1)
+    assert(cmdBeats.size == first + 1 && twice.head >= 0 && twice.head <= slack, s"second marker: $twice")
+
+    assert(!cmdBeats.exists(_._1 >> 16 == SocSpecMap.waitNode), "a wait marker reached the link")
+
+    println(s"[PutBridgeSim] PASS  putAddrWidth=$putAddrWidth: ${issued.size} TL stores → ordered " +
+      s"Put beats (gate ${gateBeats.size}, readout ${roBeats.size}, system ${sysBeats.size}); all acked locally (no stall). " +
+      s"In-stream wait: released ${ahead.head} / ${wrapped.head} (wrap) / ${twice.head} cycles after the deadline, " +
+      s"a due marker + 2 puts took $dueCost cycles.")
     simSuccess()
   }
 }

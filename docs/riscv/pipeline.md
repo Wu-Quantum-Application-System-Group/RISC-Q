@@ -90,9 +90,9 @@ younger, wrong-path instructions in the range `[pcAt, untilExclusive)` via two h
   wrong-path instruction held in a *full* skid would otherwise survive and later commit. This
   helper raises a `forgetOne` on the skid (`throwWhen(usingReady = false)` →
   `down.valid clearWhen forgetOne`) for every skid whose boundary lies strictly inside the flush
-  range (`b >= pcAt && b+1 < untilExclusive`). It matters at decode→execute because the execute
-  stage routinely halts and back-pressures decode (filling the skid during a flush); at the old
-  fetch→decode boundary the buffer almost never filled during a flush, which hid the bug.
+  range (`b >= pcAt && b+1 < untilExclusive`). It matters most for a skid at decode→execute,
+  where the routinely halting execute stage back-pressures decode and fills the skid during a
+  flush.
 
 ## Verification
 

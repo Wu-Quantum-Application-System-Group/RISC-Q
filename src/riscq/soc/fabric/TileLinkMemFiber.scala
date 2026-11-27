@@ -209,10 +209,12 @@ case class TileLinkMemReadWriteFiber[T <: Data](port: MemReadWritePort[T], withO
  *
  *  Why this is sufficient here (and only here):
  *   - Both CPU masters hold `d.ready` **permanently high** — `FetchPlugin.iBus` (`iBus.d.ready := True`)
- *     and the `LsuPlugin` data bus through `DataMemBusToTilelink` (`io.tl.d.ready := True`, strictly
- *     single-outstanding). The instruction RAM's only other client, the host image-load, shares the slow
- *     port solely *while the core is held in reset* (it loads, then the host releases the reset), so it
- *     never overlaps fetch. The d-channel at this slave is therefore never back-pressured.
+ *     and the `LsuPlugin` data bus through `DataMemBusToTilelink` (`io.tl.d.ready := True`; the
+ *     `PostedStoreShim` ahead of it keeps several RAM stores in flight, but never together with a
+ *     transaction to another slave, so nothing else competes for the data bus's `d` arbiter). The
+ *     instruction RAM's only other client, the host image-load, shares the slow port solely *while
+ *     the core is held in reset* (it loads, then the host releases the reset), so it never overlaps
+ *     fetch. The d-channel at this slave is therefore never back-pressured.
  *   - With `d.ready` always asserted, there is nothing for an elastic buffer to absorb: a request can be
  *     accepted every cycle (`a.ready := True`, so fetch sustains IPC = 1) and its response emitted at the
  *     RAM's fixed read latency `L = 1 + withOutReg`, reading the word straight off `io.port.rdata` because

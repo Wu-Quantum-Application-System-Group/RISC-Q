@@ -16,11 +16,14 @@ runs them on the board or in co-simulation.
 | `src/riscq/riscv/` | the RISC-V control core (plugin pipeline, RV32I + Zmmul) |
 | `src/riscq/dsp/` | signal generation and decoding: SinCos, pulse generator, readout decoder |
 | `src/riscq/memory/` | on-chip RAM blocks (dual-clock BRAM, BRAM/UltraRAM wrappers) |
-| `src/riscq/soc/` | the multi-qubit SoC (`PulseTableSoc`), bus fabric, posted links, board top |
+| `src/riscq/soc/` | the multi-qubit SoC (`PulseTableSoc`), bus fabric, posted links, core-to-core put network, timed digital I/O, board top |
 | `src/riscq/wr/` | White Rabbit time-sync node |
 | `src/riscq/bench/` | Vivado fmax / floorplan benches |
-| `software/` | the Python control software (`riscq` package), configs, tests |
-| `examples/` | Jupyter notebooks: pulses, readout, calibrations |
+| `src/riscq/misc/` | Xilinx clock primitives and Vivado IP-packaging helpers |
+| `src/spinal/` | a vendored `spinal.lib.misc.Elf` (ELF loading for the sims) |
+| `software/` | the Python control software (`riscq` package), the core's C runtime (`fw/`), configs, tests |
+| `examples/` | Jupyter notebooks: the kernel-language tutorial, pulses, readout, calibrations |
+| `patches/` | the `ext/rvls` patch for machine-only Spike lock-step, and how to build `rvls.so` |
 | `vivado-scripts/` | the ZCU216 Vivado flows (OOC bench `riscvsoc/`, block design `riscvsoc-bd/`) |
 | `docs/` | per-module reference; start at [docs/README.md](docs/README.md) |
 | `ext/` | git submodules: `SpinalHDL` (built from source), `rvls` (RISC-V lock-step bindings), `NaxSoftware` (prebuilt riscv-tests ELFs for the core's ISA sims) |
@@ -38,8 +41,9 @@ For generating the RTL and building the FPGA image:
 | AMD Vivado | **2026.1** | must be on `PATH` (or set `RISCQ_VIVADO_BIN`). Needs Zynq UltraScale+ RFSoC device support and a license that covers `xczu49dr`. The flow uses the Zynq UltraScale+ PS, RF Data Converter, SmartConnect and Processor System Reset IPs. No board files are needed. |
 | Machine | ≥ 32 GB RAM | the 14-qubit implementation peaks at ~16 GB |
 
-Running the simulations and the Python software needs more: Verilator, cocotb, a RISC-V LLVM
-toolchain (`riscv64-unknown-elf-clang` on `PATH`), and Python ≥ 3.10. See [software/README.md](software/README.md).
+Running the simulations and the Python software needs more: Verilator, cocotb 2.x, a RISC-V LLVM
+toolchain (`riscv64-unknown-elf-clang`, `-objcopy` and `-nm` on `PATH`), and Python ≥ 3.10. See
+[software/README.md](software/README.md).
 
 ## Getting the source
 
@@ -105,6 +109,7 @@ RISCQ_SKIP_GEN=1 ./build-riscvsoc-bd.sh
 | `RISCQ_SKIP_GEN` | `0` | `1` skips RTL generation |
 | `RISCQ_VIVADO_BIN` | dir of `vivado` on `PATH` | Vivado `bin/` directory |
 | `RISCQ_PLACE_DIRECTIVE` | `ExtraNetDelay_high` | placer directive |
+| `RISCQ_RFB` | `0` | `1` adds the AXI GPIO that drives the QICK RF board (attenuators, filters) |
 | `RISCQ_ROW`, `RISCQ_PERROW`, `RISCQ_CONFINE`, `RISCQ_BD_BASE` | see `pblocks-bd.tcl` | floorplan knobs |
 
 A relative `RISCQ_CONFIG` is resolved from the repo root, because mill runs there. The floorplan
@@ -115,6 +120,16 @@ If the 14-qubit build misses timing by a small margin, run `./close-incremental.
 does an incremental re-implementation of that build with the `TimingClosure` directive. See
 [vivado-scripts/riscvsoc-bd/README.md](vivado-scripts/riscvsoc-bd/README.md) for the flow details,
 the results of record, and how this flow differs from the out-of-context bench.
+
+## Programming the cores
+
+The cores run programs written in the `@kernel` language (`riscq.lang`): a typed Python subset,
+compiled to C for one core, with `comptime[...]` parameters the host compiler evaluates, `export[...]`
+parameters the host writes at run time, and kernels that call kernels. Start with
+[examples/kernel_tutorial.ipynb](examples/kernel_tutorial.ipynb): it runs in co-simulation on the
+one-qubit `victor-1q-st` build (no board needed) and walks from a single pulse to feedback and
+messages between two cores. Then [software/README.md](software/README.md) (install, board server,
+tests) and [docs/software/cal.md](docs/software/cal.md) (the calibration library).
 
 ## Other entry points
 

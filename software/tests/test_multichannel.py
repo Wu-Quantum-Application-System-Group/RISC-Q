@@ -15,7 +15,7 @@ from riscq.pulses.pack import pack_env
 pytestmark = pytest.mark.cosim
 
 # Two channels of core 0 (gate and f0g1) play slot 0 at the same absolute time; then the f0g1
-# channel plays a flat-top as up / body×2 / down (four fires: within the depth-4 param queues).
+# channel plays a flat-top as up / body×2 / down (four fires).
 SRC = """
 #include "riscq.h"
 volatile int32_t RQ_PARAM freq_code = 0;

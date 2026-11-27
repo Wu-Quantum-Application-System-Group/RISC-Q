@@ -65,30 +65,48 @@ def line(cfg, q: int, name: str, m) -> ChannelInfo:
 
 
 # ── deep-gate-train pacing ──
-# Every PulseGenerator parameter sits behind a depth-4 TimedQueue on the posted link, and a push
-# into a FULL queue is silently DROPPED (no backpressure reaches the core), so a train may never have
-# more than TRAIN_AHEAD gates scheduled ahead of the one now playing. An UNPACED train therefore
-# plays its first 4 gates and drops every one after — measured in co-sim, exactly 4 of 96.
+# Every PulseGenerator parameter sits behind a TimedQueue on the posted link — `queue_depth`
+# entries, 32 on every build config — and a push into a FULL queue is silently DROPPED (no
+# backpressure reaches the core), so a channel may never have more than that many gates scheduled
+# ahead of the one now playing. An UNPACED train therefore plays its first `queue_depth` gates and
+# drops every one after — measured in co-sim on a depth-4 build, exactly 4 of 96.
 #
-# Pacing alone is not enough: the core must also SUSTAIN one gate's pushes per train step, or the
-# params land after their pulse has begun and the gate plays TRUNCATED. Measured on the real kernels
-# at ngates=96 (co-sim gate DAC, tests/test_deep_trains): a step of 30 batches truncates ~56% of the
-# gates, 32 is the first clean step, so TRAIN_STEP carries a margin over that.
+# The pacing is an in-stream hold (`hold_puts_until`, docs/soc/PutBridge.md).
+# riscq.cal.sequence R4 uses the whole queue for a straight-line run of plays; a runtime loop,
+# whose length it does not know, keeps TRAIN_AHEAD gates ahead: gate k's puts leave the core when
+# gate k−TRAIN_AHEAD starts. Two things bound the step of a train:
+#   - the hold must release a full HOLD_LEAD before the gate: TRAIN_AHEAD * step ≥ HOLD_LEAD;
+#   - the core must sustain one gate's stores per step: a hold, a `set_phase_offset` and a `play`
+#     cost it 7.4 batches per gate in a loop, 4.0 unrolled.
+# TRAIN_STEP = 16 meets both (4 * 16 = 64 ≥ 60; 8.6 over the loop cost), so an 18-batch X90 train
+# plays back to back. A pulse shorter than TRAIN_STEP still leaves an idle gap after each gate;
+# that costs wall time and a uniform contrast factor across a sweep, not the calibrated value.
 #
-# For a 35 ns X6Y3 X90 (18 batches) the step therefore leaves an IDLE GAP between gates — a
-# documented deviation from qcal's back-to-back train. It costs wall time, not physics: the ladder's
-# amplified rotation is unchanged, and the extra decoherence is a UNIFORM contrast factor across the
-# sweep (every point sits on the same fixed grid), which leaves the parabola vertex — the calibrated
-# amplitude — where it was. Pulses at or above TRAIN_STEP (the 70 ns X, the 400 ns CZ) are already
-# slow enough and stay back-to-back.
-TRAIN_AHEAD = 4         # gates scheduled ahead of the playing one (the depth-4 queue contract)
-TRAIN_STEP = 36         # min batches per train gate: the core's sustained push rate (32) + margin
+# A straight-line run is bounded by the core alone once the queue is deep: it cannot push a play
+# as fast as a short gate plays, so a run of them uses up the lead the first one had. Measured in
+# co-sim on 4-batch gates in a row behind a herald read (the latest the core ever starts pushing),
+# with no rule for it: 6 play whole when each gate has its own phase constant, 22 when the phase is
+# a frame the core adds up. R4 counts PUSH = 10 batches a play from RUN_LEAD = 78 and keeps
+# HOLD_LEAD, which lets four 4-batch gates run back to back — what the depth-4 rule allowed, and
+# fewer than the 6 measured — and gates of PUSH batches or more at any count
+# (tests/test_cal.py::test_a_run_longer_than_the_queue plays 40 of each, exact).
+TRAIN_AHEAD = 4         # gates a runtime loop keeps scheduled ahead of the playing one
+TRAIN_STEP = 16         # min batches per train gate: HOLD_LEAD / TRAIN_AHEAD, above the push rate
+PUSH = 10               # batches R4 counts for the core to push one straight-line play
+RUN_LEAD = 78           # the lead R4 counts for the first play of a straight-line run
+
+# After a read that halts it (the herald read, a mid-sequence readout) the core needs more than LEAD
+# before the next play starts: the read has to return, a branch on the result may mispredict, and
+# the compiler computes the operands of several plays before it stores the first. Measured in co-sim
+# on a heralded 40-gate run: at LEAD alone the first gate's phase offset lands one batch late, 8
+# batches more and every gate is exact (tests/test_cal.py::test_a_run_longer_than_the_queue).
+POST_MARGIN = 16        # batches past LEAD between a halting read and the next play
 
 
 def train_step(dur_batches: int) -> int:
     """The grid step of an n-gate train: the pulse's own length when it is long enough for the core to
-    keep up, else TRAIN_STEP (an idle gap follows each gate). `TRAIN_AHEAD * step` is also the fire's
-    scheduling lead, which stays ≥ LEAD for every step this returns."""
+    keep up, else TRAIN_STEP (an idle gap follows each gate). `TRAIN_AHEAD * step` is also the lead
+    the hold leaves the play, which stays ≥ HOLD_LEAD for every step this returns."""
     return max(int(dur_batches), TRAIN_STEP)
 
 
@@ -198,16 +216,18 @@ def _herald_extra(delay: int = 0) -> int:
     after it — the herald `read_res()` HALTS the core, so the following drive is posted only after
     the read returns and genuinely needs the post→startTime lead, or it drops (the qubit never
     rotates, the measurement reads |0>). This is the one post-pulse LEAD in the schedule; it is a
-    posting constraint, not a physical gap, so it does NOT shrink with SEP."""
-    return int(delay) + READOUT_LEAD + LEAD
+    posting constraint, not a physical gap, so it does NOT shrink with SEP.
+    POST_MARGIN more covers what the core does between the read's return and its first push."""
+    return int(delay) + READOUT_LEAD + LEAD + POST_MARGIN
 
 
 def herald_offset(seq_batches: int, delay: int = 0) -> int:
-    """`hoff` = t_ro − t_h: place the herald read so it COMPLETES a full LEAD before the earliest
-    sequence pulse (`t_ro − SEP − seq_batches`) — the read halts the core, so the drive scheduled
-    right after it is posted late and needs the post→startTime lead, or it drops.
-    Derived so `(t_ro − SEP − seq_batches) − (t_h + delay + READOUT_LEAD) == LEAD`."""
-    return int(seq_batches) + int(delay) + READOUT_LEAD + SEP + LEAD
+    """`hoff` = t_ro − t_h: place the herald read so it COMPLETES LEAD + POST_MARGIN before the
+    earliest sequence pulse (`t_ro − SEP − seq_batches`) — the read halts the core, so the drive
+    scheduled right after it is posted late and needs the post→startTime lead, or it drops.
+    Derived so `(t_ro − SEP − seq_batches) − (t_h + delay + READOUT_LEAD) == LEAD +
+    POST_MARGIN`."""
+    return int(seq_batches) + int(delay) + READOUT_LEAD + SEP + LEAD + POST_MARGIN
 
 
 def grid_period(relax: int, seq_batches: int, dur: int, delay: int = 0, herald: bool = False) -> int:

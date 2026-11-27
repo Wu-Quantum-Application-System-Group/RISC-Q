@@ -5,10 +5,22 @@ The Python package for the riscq PulseTableSoc: kernel compiler (`riscq.lang`), 
 (`riscq.cal`), and the ZCU216 board side (`riscq.board`). The calibration library is documented in
 [docs/software/cal.md](../docs/software/cal.md).
 
+## The kernel language
+
+A core's program is a `@kernel` (`riscq.lang`): a typed int32 Python subset that `compile_kernel`
+turns into C for one core of one build. Every parameter says who supplies it — `comptime[T]` the
+host compiler (it may pick statements: `if comptime(...)`, `for ... in comptime(...)`),
+`export[int]` / `export[Array]` the host at run time (named globals of the program), a bare `int` /
+`Array` the calling kernel; a kernel calls another by name. The tutorial is
+[examples/kernel_tutorial.ipynb](../examples/kernel_tutorial.ipynb) (co-sim, no board); the
+reference is the `riscq.lang.kernel` docstrings.
+
 ## Install
 
-Host (dev machine): `pip install -e .[cal]` — scipy is the `cal` extra (fit helpers only);
-the co-sim additionally needs the dev environment's cocotb + verilator + riscv-gcc.
+Host: `pip install -e .[cal]` — scipy + pyyaml are the `cal` extra (fits, YAML configs). Compiling a kernel
+needs the riscv LLVM toolchain on `PATH` (`riscv64-unknown-elf-clang`, `-objcopy`, `-nm`). The
+co-sim additionally needs cocotb 2.x, Verilator, and `mill` (it generates the SoC RTL from the build
+JSON; see the top-level [README](../README.md)); the `TwoLevelModel` imports qutip.
 
 ## Board install (offline)
 
@@ -57,7 +69,7 @@ a leaked buffer.
 ```bash
 PYTHONPATH=. pytest tests/ -q                 # host-pure only — seconds
 PYTHONPATH=. pytest tests/ --cosim -q         # + the verilator co-sim tier — minutes
-PYTHONPATH=. pytest tests/ --cosim --slow -q  # + the full-loop anchors — ~20 min extra
+PYTHONPATH=. pytest tests/ --slow -q          # + the full-loop anchors (implies --cosim) — ~20 min extra
 ```
 
 Tests are organised in **tiers**, chosen by what a test asserts rather than by what it imports.

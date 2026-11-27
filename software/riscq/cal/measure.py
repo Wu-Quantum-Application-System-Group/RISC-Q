@@ -1,7 +1,7 @@
 """Measure: how a sequence's readout is taken and decoded.
 
 `Measure.counts / raw / levels / iqsum` name the result mode of `k_batched`; `tables()` builds
-the reading core's ro/demod slots and the `MeasInfo` the sequence header needs (base.readout_tables
+the reading core's ro/demod slots and the `MeasInfo` the sequence's plan needs (base.readout_tables
 is the source of every code); `decode()` turns a core's `out` into the population / IQ array the
 analyses consume, res-sign and herald pairs folded (base.population*). A `levels` measure
 captures in the classifier's zero frame — the invariant the six old call sites restated."""
@@ -45,7 +45,8 @@ class Measure:
                        host=host)
 
     @staticmethod
-    def iqsum(sh: int, meas: Meas = Meas()) -> "Measure":
+    def iqsum(sh: int = 0, meas: Meas = Meas()) -> "Measure":
+        """`sh`: bits each shot's integral is shifted right before it joins the int32 sum."""
         return Measure("iqsum", sh=sh, meas=meas)
 
     @property
@@ -61,16 +62,17 @@ class Measure:
 
     def tables(self, cfg, q, m, tables, core=None) -> MeasInfo:
         """Register qubit q's ro/demod slots in `tables` (riscq.cal.gates.Tables) and return the
-        header's MeasInfo. Codes are base.readout_tables' (the config's readout/{q}/* in physical
+        plan's MeasInfo. Codes are base.readout_tables' (the config's readout/{q}/* in physical
         units). `core` puts the slots on another core's readout channels — a non-reading core
         (a coupler, a spectator) carries them uninitialised-never-fired so its init preamble is
         the readers' and the cores' grids stay aligned."""
-        ro, demod, code, win, ddly = base.readout_tables(cfg, q, m, phase=self.phase, win=self.win)
+        ro, demod, demod_freq, win, ddly = base.readout_tables(cfg, q, m, phase=self.phase,
+                                                               win=self.win)
         c = q if core is None else core
         ro_ch, demod_ch = base.ro_ch(m, c), base.demod_ch(m, c)
         tables.add_table(ro_ch, "meas", ro.pulses["meas"], ro.freq_hz)
         tables.add_table(demod_ch, "sq", demod.pulses["sq"], 0.0)
-        return MeasInfo(ro_ch, demod_ch, code, win, ddly, self.meas)
+        return MeasInfo(ro_ch, demod_ch, demod_freq, win, ddly, self.meas)
 
     def decode(self, out: np.ndarray, q, npts: int, shots: int, sign: int = 1):
         """A core's `out` → P (counts / levels), IQ shots (raw: (npts·shots, 2)), or the complex
@@ -83,4 +85,7 @@ class Measure:
         if self.mode == "raw":
             return np.asarray(out, dtype=float).reshape(npts * shots, 2)
         z = np.asarray(out, dtype=float).reshape(npts, 2)
+        if np.abs(z).max() >= 1 << 30:
+            raise OverflowError("an on-core IQ sum is within a factor of two of the int32 range, past "
+                                "which it wraps silently — shift the integrals (`shift=`) or cut the shots")
         return z[:, 0] + 1j * z[:, 1]

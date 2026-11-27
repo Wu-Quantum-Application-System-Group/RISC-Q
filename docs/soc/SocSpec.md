@@ -15,7 +15,7 @@ anywhere else, and **a core's hardware is its channel list** — the shell build
 { "name": "sim-dio", "dsp_freq_hz": 5.0e8, "dac_num": 16, "adc_num": 16, "link_pipe": 4,
   "hostwin_bits": 24, "rob_depth": 1024, "adc_pipe": 3,
   "with_white_rabbit": false, "wr_marker_dac": null, "board": 0, "boards": 1,
-  "core_defaults": {"mem_depth": 4096, "with_mul": true, "queue_depth": 4},
+  "core_defaults": {"mem_depth": 4096, "with_mul": true, "queue_depth": 32},
   "cores": [
     {"name": "q0", "role": "qubit", "channels": [
       {"name": "gate",  "kind": "pulse", "dac": 0,  "slots": 8, "env_depth": 1024, "interp": 4},
@@ -58,8 +58,10 @@ such bank; then the shared readout trace and the host control block. Every regio
 pow2ceil(max stride · cores)` wide. A slot no core has a bank in (a `dio`-only slot) keeps its region but
 is a 1-byte-stride **hole** — and `PulseTableSoc` gives it no region bus at all, since a fabric `Node`
 needs a slave. Per core, channel `k` owns RF sub-window `0x10000 + k·0x10000` — node `k` of the core's **put window**
-(`putAddrWidth = 16 + nodeBits = 28`; nodes `0 until localNodes = 16` are the core's own channels, every
-node from 16 up is a system unit for the board hub — [PutHub](PutHub.md)).
+(`putAddrWidth = 16 + nodeBits = 28`; nodes `0 until localNodes = 16` are local — the core's own
+channels, at most `waitNode = 15` of them, and node 15, the put bridge's in-stream wait marker
+([PutBridge](PutBridge.md)) — and every node from 16 up is a system unit for the board hub —
+[PutHub](PutHub.md)).
 
 **Event sinks.** A core's reporting channels get one sink each, in channel order, at
 `0x4200 + 0x20·k` in its control block — `demod` → a `result` sink (`res`/`real`/`imag`), `dio` → a
@@ -67,21 +69,12 @@ node from 16 up is a system unit for the board hub — [PutHub](PutHub.md)).
 `SocMap.sinks(core)`, which emits `RQ_SINK_<NAME>` into `riscq_map.h`.
 
 `software/tests/test_spec_scala.py` diffs `PrintSocMap`'s JSON (entries, per-core channel tables,
-`put_addr_width`, `dac_pipe`) against `riscq.map.SocMap` for all **8** configs — the five qubit builds plus
-`sim-mm`, `x6y3-multimode` and `sim-dio`.
+`put_addr_width`, `dac_pipe`) against `riscq.map.SocMap` for **10** configs — the five qubit builds plus
+`sim-mm`, `x6y3-multimode`, `sim-dio`, `victor-1q` and `sim-victor`.
 
 ```bash
 mill runMain riscq.soc.spec.PrintSocMap software/configs/sim-2q.json
 ```
-
-## Status
-
-The channel-list refactor is complete: the description and the derived maps exist on both sides,
-[`PulseTableSoc`](PulseTableSoc.md) and [`RiscqRfWithPulseTableFiber`](RiscqRfWithPulseTableFiber.md)
-build every core from its channel list, the python stack works over the channel-list map, the RF window
-follows the channel count and multi-channel cores are gated in co-sim, the up-link is the tagged
-[`EventLink`](EventLink.md), and [`TimedDio`](TimedDio.md) is the first non-pulse kind.
-The qubit builds' addresses and netlist are unchanged throughout.
 
 ## Related
 

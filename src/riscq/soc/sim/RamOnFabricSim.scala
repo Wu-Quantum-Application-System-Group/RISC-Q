@@ -65,6 +65,7 @@ object RamOnFabricSim extends App {
   // fmax levers through the fabric-wired core under RVLS lock-step. Default = the landed recipe.
   def env(name: String, d: Boolean) = sys.env.get(name).map(s => s == "1" || s.equalsIgnoreCase("true")).getOrElse(d)
   val param = RiscqParam(
+    storeNoRsp       = env("RISCQ_STORE_NO_RSP", RiscqParam().storeNoRsp),   // non-halting stores (the shim follows)
     aluNoFastForward = env("RISCQ_ALU_NO_FASTFWD", RiscqParam().aluNoFastForward),
     aluResultOneHot  = env("RISCQ_ALU_RESULT_ONEHOT", RiscqParam().aluResultOneHot))
 
@@ -84,10 +85,12 @@ object RamOnFabricSim extends App {
 
   // The clock-crossing Mem is one array with two clocked ports (iBus slowPort + dBus fastPort) — a
   // true dual-port RAM, which Verilator flags MULTIDRIVEN; intentional here, so silence that check.
-  val compiled = SimConfig.withFstWave
+  // RISCQ_WAVE=0 skips the FST dump (a host without lz4.h cannot build Verilator's FST writer).
+  val compiled = (if (env("RISCQ_WAVE", true)) SimConfig.withFstWave else SimConfig)
     .addSimulatorFlag("-Wno-MULTIDRIVEN")
     .compile(RamOnFabricDut(param.plugins(), memDepth, memOutReg))
-  println(s"[RamOnFabricSim] RVLS/Spike per-instruction lock-step: ${if (withRvls) "ON" else "off"}")
+  println(s"[RamOnFabricSim] RVLS/Spike per-instruction lock-step: ${if (withRvls) "ON" else "off"}" +
+    (if (param.storeNoRsp) "; storeNoRsp" else ""))
 
   var passed = 0
   val failures = ArrayBuffer[String]()

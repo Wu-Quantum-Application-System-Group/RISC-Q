@@ -20,7 +20,7 @@ from riscq.cal.experiment import Series
 from riscq.cal.gates import resolve
 from riscq.cal.sequence import Gate, Repeat
 from riscq.map import pack16
-from riscq.pulses import units
+from riscq.pulses import Pulse, envelopes, units
 
 PREP_f = ("x", "EF/x")                                   # |f, 0>   (QICK's PREP_f)
 PREP_M = ("x", "EF/x", "transition/f0-g1/pi")           # one photon in M (prep_man_photon)
@@ -31,10 +31,33 @@ def _parent(spec: str) -> str:
     return spec.rsplit("/", 1)[0]
 
 
+def _swap(cfg, q, gate: str, durs: tuple, m) -> tuple:
+    """A length sweep `durs` = (lo, hi, points) seconds of `gate` → (the gate to play, the
+    on-core length axis, its pieces per play, the frequency / π-length / π/2-length paths).
+    A `mode/…` / `transition/…` spec is the stored flat-top, swept per body piece.
+    A transmon gate (`'x'`, `'EF/x'`) is swept as a SQUARE pulse of that gate's amplitude
+    and carrier, as long as the axis's longest point (the stored envelope has one fixed length),
+    and its lengths are proposed as `<gate>/dur` and `<gate>90/dur` — the π and π/2 times of a
+    square pulse, so apply them to a square gate only."""
+    lo, hi, n = durs
+    if gate.startswith(("mode/", "transition/")):
+        p, rg = _parent(gate), resolve(cfg, q, gate, m)
+        reps = rg.pulse.reps if rg.flat else 1
+        return gate, Axis.dur(lo / reps, hi / reps, int(n), m), reps, f"{p}/freq", f"{p}/pi", f"{p}/hpi"
+    assert gate in ("x", "EF/x"), f"a transmon length sweep takes 'x' or 'EF/x', got {gate!r}"
+    f_path = f"qubit/{q}/{'EF/' if gate.startswith('EF/') else ''}freq"
+    ax = Axis.dur(lo, hi, int(n), m)
+    probe = Pulse(envelopes.square(int(ax.codes.max()) * base.gate_ch(m, q).samples_per_line),
+                  float(cfg[f"qubit/{q}/{gate}/amp"]), float(cfg[f_path]))
+    return probe, ax, 1, f_path, f"qubit/{q}/{gate}/dur", f"qubit/{q}/{gate}90/dur"
+
+
 class LengthRabi(Calibration):
     """The swap length: `gate` (a flat-top spec, e.g. `'mode/M1/pi'`) played with
     its flat length swept on-core; the damped cosine's first extremum is the π length, `hpi = pi −
-    T/4`. Proposes `<parent>/pi` and `<parent>/hpi`. `durs` = (lo, hi, points) seconds."""
+    T/4`. Proposes `<parent>/pi` and `<parent>/hpi`; a transmon gate (`'x'`, `'EF/x'`) is swept
+    as a square pulse and proposes `<gate>/dur` / `<gate>90/dur` (`_swap`). `durs` = (lo, hi,
+    points) seconds."""
 
     def __init__(self, cfg, qubits, gate, durs=(20e-9, 2e-6, 100), shots=64, **kw):
         kw.setdefault("readout", "mapback")
@@ -42,20 +65,15 @@ class LengthRabi(Calibration):
         self.gate, self.durs = gate, durs
 
     def axes(self, q, m):
-        lo, hi, n = self.durs
-        rg = resolve(self.cfg, q, self.gate, m)
-        reps = rg.pulse.reps if rg.flat else 1
-        ax = Axis.dur(lo / reps, hi / reps, int(n), m)          # per body piece
-        self._reps = reps
+        self._play, ax, self._reps, _, self._pi, self._hpi = _swap(self.cfg, q, self.gate, self.durs, m)
         return (ax,)
 
     def sequence(self, q, x):
-        return [Gate(self.gate, dur=x[0])]
+        return [Gate(self._play, dur=x[0])]
 
     def analyze(self, q, s: Series, m) -> Estimate:
         x = np.asarray(s.codes[0], float) * self._reps                 # the flat length (batches)
-        p = _parent(self.gate)
-        est = length_rabi(x, s.y, m, f"{p}/pi", f"{p}/hpi")
+        est = length_rabi(x, s.y, m, self._pi, self._hpi)
         est.data["x"] = x
         return est
 
@@ -71,25 +89,23 @@ class Chevron(Calibration):
         self.gate, self.span, self.points, self.durs = gate, float(span), int(points), durs
 
     def params(self, q, m):
-        f0 = float(self.cfg[f"{_parent(self.gate)}/freq"])
+        self._play, self._ax, self._reps, self._fp, self._pi, self._hpi = \
+            _swap(self.cfg, q, self.gate, self.durs, m)
+        f0 = float(self.cfg[self._fp])
         self._freqs = f0 + np.linspace(-self.span / 2, self.span / 2, self.points)
         self._f = Param("f", tuple(units.freq_to_code(f, m.params) for f in self._freqs))
         return (self._f,)
 
     def axes(self, q, m):
-        lo, hi, n = self.durs
-        rg = resolve(self.cfg, q, self.gate, m)
-        self._reps = rg.pulse.reps if rg.flat else 1
-        return (Axis.dur(lo / self._reps, hi / self._reps, int(n), m),)
+        return (self._ax,)
 
     def sequence(self, q, x):
-        return [Gate(self.gate, dur=x[0], freq=self._f)]
+        return [Gate(self._play, dur=x[0], freq=self._f)]
 
     def analyze(self, q, s: Series, m) -> Estimate:
         x = np.asarray(s.codes[0], float) * self._reps
         rows = [s.y[(c,)] for c in self._f.values]
-        p = _parent(self.gate)
-        est = chevron(self._freqs, x, rows, m, f"{p}/freq", f"{p}/pi", f"{p}/hpi")
+        est = chevron(self._freqs, x, rows, m, self._fp, self._pi, self._hpi)
         est.data.update(x=x, y=np.array(rows), freqs=self._freqs)
         return est
 

@@ -2,8 +2,9 @@
 
 An `Axis` is an on-core affine sweep — the kernel accumulates `x += dx` per point (`k_batched`'s
 `a`/`b`) — plus the EXACT host mirror of the values it realizes. A `Param` is a runtime int32 the
-host rewrites per rerun (`r0..r3`). Both are symbols the generated C can use, and `Lin` is the
-affine arithmetic over them that every placement needs: a play at `t_ro - 62 - a + 36*k`.
+host rewrites per rerun (`r0..r3`). Both are symbols a sequence's times and codes may depend
+on, and `Lin` is the affine arithmetic over them that every placement needs: a play at
+`t_ro - 62 - a + 36*k`. The core evaluates a `Lin` with the kernel `riscq.cal.batched.lin`.
 
 Representations: amp / freq axes accumulate a raw Q16 word (the code in data[31:16]),
 phase axes a seated word, dur / wait axes a plain batch count; a Param carries whatever word its
@@ -21,7 +22,7 @@ from riscq.pulses import units
 
 
 class Sym:
-    """A symbol the generated C can name. Arithmetic builds a `Lin`."""
+    """A runtime value of the kernel, by name. Arithmetic builds a `Lin`."""
 
     def __add__(self, o):
         return Lin.of(self) + o
@@ -104,20 +105,6 @@ class Lin:
     def eval(self, env: dict) -> int:
         """The value at `env[sym]`."""
         return self.const + sum(c * int(env[s]) for s, c in self.terms)
-
-    def c(self, names: dict) -> str:
-        """Render as C given `names[sym]`, e.g. `t_ro - 62 - a + 36 * k`."""
-        parts = [str(self.const)] if self.const or not self.terms else []
-        for s, k in self.terms:
-            n = names[s]
-            if k == 1:
-                parts.append(f"+ {n}")
-            elif k == -1:
-                parts.append(f"- {n}")
-            else:
-                parts.append(f"{'-' if k < 0 else '+'} {abs(k)} * {n}")
-        text = " ".join(parts)
-        return text[2:] if text.startswith("+ ") else text
 
 
 class Coupled(Sym):
@@ -221,7 +208,7 @@ class Axis(Sym):
 
 @dataclass(frozen=True, eq=False)
 class Param(Sym):
-    """A runtime int32 the host rewrites per rerun; `values` are the words the C consumes, in
+    """A runtime int32 the host rewrites per rerun; `values` are the words the core consumes, in
     run order — one tuple shared by every key, or `{key: tuple}` of EQUAL length when each qubit
     steps through its own list (Window's per-qubit timings). Every rerun of an experiment is one
     index of the Params' cartesian product."""

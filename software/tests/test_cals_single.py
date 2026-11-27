@@ -3,7 +3,6 @@ after a GE π, read as P(|2>)) recover their planted EF truths on the host-pure 
 Spectroscopy, T2(echoes / apply_freq) and Amplitude(derive_hpi)."""
 
 import math
-import re
 from pathlib import Path
 
 import numpy as np
@@ -11,8 +10,7 @@ import pytest
 
 from riscq.cal.axes import Axis
 from riscq.cal.cals import Amplitude, EFAmplitude, EFFrequency, EFPhase, Spectroscopy, T2
-from riscq.cal.sequence import compile_sequence, emit_header, POST_MARGIN
-from riscq.map import LEAD
+from riscq.cal.sequence import compile_sequence
 from riscq.pulses import units
 from tests.responder import counts
 from tests.cal_fixtures import F_GE, _MEANS, _cfg, _clf
@@ -124,7 +122,7 @@ def test_ef_phase_recovers_the_planted_ef_axis(responder, socmap, gate):
     star = 0.1
 
     def circuit(prog):
-        return re.search(r"seq_Phase_(\w+?)_core", prog.c_source).group(1)
+        return prog.bindings["seq"].label.split("/", 1)[1]
 
     @r.answer
     def _(progs, params):
@@ -193,11 +191,9 @@ def test_t2_echoes_and_apply_freq(responder, socmap):
     ax = cal.axes(0, m)
     comp = compile_sequence(cfg, 0, cal.sequence(0, ax), m, ax, ())
     assert [r.key for r in comp.rows] == ["x90"] * 6           # X90 · (π π)×2 · X90
-    # 4 idles of the swept quarter-wait, plus R4's constant gap before the fifth play: at the
-    # shortest wait six 4-batch plays sit inside one LEAD and the depth-4 queue cannot post them
-    lo = ax[0].range[0]
-    gap = max(0, LEAD + POST_MARGIN - (4 * 4 + 3 * lo))
-    assert gap > 0 and comp.seq_len == 6 * 4 + 4 * ax[0].range[1] + gap
+    # 4 idles of the swept quarter-wait and nothing else: six plays fit the queue, so R4 neither
+    # holds one nor pushes one later (a depth-4 queue cost a gap before the fifth play)
+    assert comp.seq_len == 6 * 4 + 4 * ax[0].range[1]
     r = responder(SIM2Q)
     d_true = 15                                               # codes off the carrier
 

@@ -27,8 +27,9 @@ object LsuPlugin extends AreaObject {
  * One simple code path: every access is a **word-sized, word-aligned** transfer with a byte mask. A
  * load drives `cmd.write = False` and reads the whole word back on `rsp`, then the addressed bytes are
  * shifted down and sign/zero-extended; a store drives `cmd.write = True` with the bytes/mask shifted
- * into the right lane and waits for the one-cycle ack on `rsp`. (Misaligned access is out of scope —
- * RV32I requires natural alignment and the tests obey it.)
+ * into the right lane and waits for the one-cycle ack on `rsp` — or, with `RiscqParam.storeNoRsp`, only
+ * for the bus to take the command, on a bus that then answers loads alone. (Misaligned access is out of
+ * scope — RV32I requires natural alignment and the tests obey it.)
  *
  * Keeping the LSU on `DataMemBus` leaves the full Tilelink A/D boilerplate at the core→fabric boundary
  * (`DataMemBusToTilelink`), so the plugin stays small. Unlike fetch, execute is the oldest stage, so a
@@ -37,6 +38,9 @@ object LsuPlugin extends AreaObject {
  */
 class LsuPlugin(p: RiscqParam) extends FiberPlugin {
   import LsuPlugin._
+
+  /** The bus contract this LSU was built for: with `storeNoRsp` the slave answers loads only. */
+  val storeNoRsp = p.storeNoRsp
 
   val logic = during setup new Area {
     val pp    = host[PipelinePlugin]
@@ -89,7 +93,13 @@ class LsuPlugin(p: RiscqParam) extends FiberPlugin {
       // edge off the ready spine, so the one extra halted cycle sits inside the mispredict flush shadow —
       // zero IPC. `cmd.valid`/`first`/`dbg` keep the `active` qualifier (no wrong-path bus traffic).
       val haltActive = isValid && (isLoad || isStore)
-      haltWhen(haltActive && !rspNow)
+      // storeNoRsp: a store is done once the bus has taken its command — this cycle (`cmd.ready`) or an
+      // earlier one (`cmdSent`, if something else held the stage) — and never waits for a response; the
+      // bus sends none. A cancelled store raises no `cmd.valid`, so `cmd.ready` alone releases it and the
+      // flush removes it. Without the flag every access waits for `rsp`.
+      val storeDone = cmdSent || dBus.cmd.ready
+      val done      = if (p.storeNoRsp) isStore ? storeDone | rspNow else rspNow
+      haltWhen(haltActive && !done)
 
       // ---- Command-address latch. The operands (rs1/rs2) arrive through the 1-deep bypass whose
       //      window is a single cycle, but a load/store *halts* this stage for the whole memory

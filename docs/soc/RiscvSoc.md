@@ -61,10 +61,14 @@ attaches the DSP datapath across the link.
   address, 256-byte size) is a deliberate *superset* of every parent's host fabric; the parent's
   `iMemLoad` bridge resizes its narrower fields up into this fixed param so `RiscvSoc` stays identical
   across tops (the floorplan-transfer requirement).
-- **URAM vs BRAM I/D RAM.** UltraRAM by default (`useUram = true`; above one primitive's 4096 words a
-  `HalfUram` packs two 32-bit words per 64-bit row), Block RAM with `useUram = false`. The read latency
-  differs and the fibers are told it exactly: URAM `pipeNum + 2` = 3 (`pipeNum = 1`; `HalfUram` matches),
-  BRAM `1 + memOutReg` = 2. `mem` carries `KEEP_HIERARCHY` so the floorplan can pin it.
+- **BRAM vs URAM I/D RAM.** UltraRAM by default (`useUram`), block RAM otherwise. Their read latencies
+  differ — block RAM with its output register is 2 cycles, the UltraRAM with `pipeNum = 1` is 3 — and
+  the two RAM fibers are told the exact value (`memReadLatency`); a wrong one returns the previous
+  read's word. A fetch therefore returns `memReadLatency + 2` cycles after its Get (the core-side
+  pipe stage each way): 5 with the UltraRAM. The parent must build the core with `fetchLatency` at
+  least that, or straight-line code runs below one instruction per cycle
+  ([FetchPlugin](../riscv/FetchPlugin.md)); `PulseTableSoc` sets 5. `mem` carries `KEEP_HIERARCHY`
+  so the floorplan can pin it.
 
 ## Interface & configuration
 
@@ -74,8 +78,9 @@ Key construction params (`case class RiscvSoc`):
 - `memDepth` / `memWidth` / `memOutReg` / `useUram` — the I/D RAM shape and technology.
 - `putAddrWidth` (28 = `SocSpecMap.putAddrWidth`) — width of the posted `Put` address, i.e. the size
   of the core's **put window** at `0x10000`: a store's address is `node · 0x10000 + offset`. Nodes
-  `0..15` are this core's own channels (channel `k` = node `k`, one `0x10000` sub-window each —
-  [`SocSpecMap`](SocSpec.md)); nodes `≥ 16` are system-wide units the parent routes to the board hub
+  `0..14` are this core's own channels (channel `k` = node `k`, one `0x10000` sub-window each —
+  [`SocSpecMap`](SocSpec.md)), node `15` is the bridge's own in-stream wait marker
+  ([PutBridge](PutBridge.md)); nodes `≥ 16` are system-wide units the parent routes to the board hub
   ([PutHub](PutHub.md)). `RiscvSoc` never needs its own
   system id — it only passes the address through. A `require` caps the width at **29 bits** so the
   window cannot reach the host window at `0x40000000`.
@@ -99,6 +104,21 @@ IO: `time` (in); `cmd` (master `Flow(Put)`); `hostCmd` (master `Stream(HostCmd)`
 sink addresses are decoded off the data bus ([`PutBridge`](PutBridge.md) at `0x10000`,
 [`HostWindowBridge`](HostWindow.md) at `0x4000_0000`, the control block at `0`, sink `k` at
 `0x4200 + 0x20·k` — the qubit builds' demod sink giving `res`/`real`/`imag` at `0x4200/4/8`).
+
+The core's posted stores leave pipelined inside one 1 GiB address window at a time
+(`RiscqFiber(storeWindowBits = 30)`, see [PostedStoreShim](PostedStoreShim.md)): the RAM and the host
+window each have a window to themselves, and the control block shares one with the put window. So a
+burst of puts to any channels leaves one store per cycle and `wait_until`'s compare write rides along,
+while a RAM store or a host-window store is issued only after every earlier ack — the RAM slave cannot
+take a back-pressured response, and the `done` write must follow the last host-window store. A new
+data-bus slave belongs in the shared window only if it answers through a `d` stage that takes
+back-pressure and needs no store ordering against the others there.
+
+The control block and the put bridge hang on the data-bus decoder with no pipe stage of their own —
+each already answers through a registered `d` stage — so the only `StreamPipe.FULL` on their arc is
+the core-side one in [`RiscqFiber`](RiscqFiber.md): a control-block read (`now()`, `read_res()`) takes
+4 cycles and a store's ack returns 3 cycles after it is issued. The host window keeps a
+`StreamPipe.FULL` each way of its own.
 
 ## Verification
 

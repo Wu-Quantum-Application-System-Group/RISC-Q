@@ -22,8 +22,9 @@ from riscq.pulses.pulse import Pulse
 @dataclass(frozen=True)
 class FlatTop:
     """The three slots of one flat-top and how many times the square piece repeats. Play as
-    `play(ch, up, t); fire(ch, body) × reps; fire(ch, down)` — at most TRAIN_AHEAD fires may be
-    queued ahead of the playing one (riscq.cal.base), so long trains pace the body fires."""
+    `play(ch, up, t); fire(ch, body) × reps; fire(ch, down)` — at most the build's `queue_depth`
+    fires may be queued ahead of the playing one (riscq.cal.sequence R4), so long trains pace the
+    body fires."""
 
     up: Pulse
     body: Pulse

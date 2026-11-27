@@ -266,3 +266,38 @@ def fit_gaussian(x, y) -> Fit:
     _, (y0, A, x0, s), perr = best
     ok = bool(np.all(np.isfinite(perr)) and x[0] <= x0 <= x[-1] and s != 0)
     return Fit(ok, float(x0), float(perr[2]), {"y0": y0, "A": A, "x0": x0, "sigma": abs(s)})
+
+
+def fit_hanger(x, y) -> Fit:
+    """|S21| of a notch ("hanger") resonator on a sloped background — slab's
+    `hangerS21func_sloped`, the fit its resonator spectroscopy reports:
+
+        h(x) = scale · (1 − (Q0/Qe)·e^{iφ} / (1 + 2i·Q0·(x − f0)/f0)),   1/Q0 = 1/Qi + 1/Qe
+        y    = a0 + |h(x)| − scale·(1 − Q0/Qe) + slope·(x − f0)
+
+    value = f0; params carry Qi, Qe, φ and `kappa` = f0/Q0, the total linewidth. φ ≈ 0 is a dip
+    and φ ≈ π a peak, so the seed takes whichever extremum stands out; the width is seeded from
+    three fractions of the span, best residual wins."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    if not _fittable(x, y, 7):
+        return _NONE
+
+    def model(t, f0, qi, qe, phi, scale, a0, slope):
+        q0 = 1.0 / (1.0 / qi + 1.0 / qe)
+        h = scale * (1.0 - q0 / qe * np.exp(1j * phi) / (1.0 + 2j * q0 * (t - f0) / f0))
+        return a0 + np.abs(h) - scale * (1.0 - q0 / qe) + slope * (t - f0)
+
+    f0, height, base = _peak_seed(x, y)
+    depth, span = abs(height) or 1.0, float(x[-1] - x[0]) or 1.0
+    phi, a0 = (0.0, base - depth) if height < 0 else (math.pi, base - depth)
+    slope = (y[-1] - y[0]) / span
+    starts = [(f0, 2 * f0 / (span * w), 2 * f0 / (span * w), phi, 2 * depth, a0, slope)
+              for w in (0.05, 0.15, 0.4)]
+    best = _best_of(model, x, y, starts)
+    if best is None:
+        return _NONE
+    _, (f0, qi, qe, phi, scale, a0, slope), perr = best
+    ok = bool(np.all(np.isfinite(perr)) and x[0] <= f0 <= x[-1] and qi > 0 and qe > 0)
+    params = {"f0": f0, "qi": qi, "qe": qe, "phi": phi, "scale": scale, "a0": a0, "slope": slope,
+              "kappa": f0 * (1.0 / qi + 1.0 / qe) if ok else math.nan}
+    return Fit(ok, float(f0), float(perr[0]), params)

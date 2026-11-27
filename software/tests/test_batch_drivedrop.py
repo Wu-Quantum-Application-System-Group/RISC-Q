@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from riscq import run as rq
-from riscq.lang import Array, ParamTable, compile_kernel, kernel
+from riscq.lang import Array, ParamTable, compile_kernel, comptime, export, kernel
 from riscq.map import LEAD
 from riscq.pulses import Pulse, envelopes, golden
 
@@ -31,15 +31,16 @@ def _gate_table():
 
 
 @kernel
-def k_burst(gate: ParamTable, out: Array, n: int, step: int, span: int, drain: int):
+def k_burst(gate: comptime[ParamTable], out: export[Array], n: export[int], step: export[int],
+            span: export[int], drain: export[int]):
     """A long multi-pulse batch: play n gate pulses on a far-future grid. With drain=0 it returns
     immediately (the far pulses are still queued — the state that carries into the next run); with
     drain=1 it waits past the last pulse so the queues empty (the control)."""
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     t = now() + LEAD + span  # noqa: F821
     for i in range(n):
-        play(gate, gate["p"], t)  # noqa: F821
+        play(gate.ch, gate["p"], t)  # noqa: F821
         t = t + step
     if drain == 1:
         wait_until(t + gate["p"].dur + 8)  # noqa: F821
@@ -47,13 +48,13 @@ def k_burst(gate: ParamTable, out: Array, n: int, step: int, span: int, drain: i
 
 
 @kernel
-def k_one(gate: ParamTable, out: Array):
+def k_one(gate: comptime[ParamTable], out: export[Array]):
     """A fresh short program: play ONE gate pulse at now()+LEAD, record the fire time in out[0]."""
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     t = now() + LEAD  # noqa: F821
     out[0] = t
-    play(gate, gate["p"], t)  # noqa: F821
+    play(gate.ch, gate["p"], t)  # noqa: F821
     wait_until(t + gate["p"].dur + 8)  # noqa: F821
 
 

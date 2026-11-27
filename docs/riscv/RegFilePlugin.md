@@ -55,7 +55,7 @@ producer (e.g. a load awaiting memory, or a multi-cycle multiply) still owns rd 
 block — which is why a halting multi-cycle unit like [MulPlugin](MulPlugin.md) needs **zero**
 forwarding changes. Back-to-back ALU pairs (the common case) stay bubble-free.
 
-`RiscqParam` levers tune this loop (all RVLS bit-exact except where noted): `aluFastAddOnly`
+`RiscqParam` levers tune this loop (all RVLS bit-exact except where noted): `aluFastAddOnly` (default on)
 narrows the fast tap to the ADD class (small IPC cost); `aluNoFastForward` drops srcA entirely and
 interlocks every 1-ahead hazard; `aluOperandMaxFanout` caps the operand-register fanout so Vivado
 replicates it. See [RiscqParam](RiscqParam.md) and the

@@ -32,14 +32,18 @@ class Var:
 
 @dataclass
 class Param:
-    """A volatile int32 global read: an unbound kernel parameter."""
+    """An `export[int]` kernel parameter: a volatile int32 global read — or, when the caller
+    pinned it (`value` set), that literal. A pinned parameter is still a RUNTIME value: the front
+    end never folds it, so the kernel's branches and loops do not depend on what a caller binds."""
 
     name: str
+    value: int | None = None
 
 
 @dataclass
 class ArrayRef:
-    """An Array parameter, as an Index base or a call argument (C pointer decay)."""
+    """An Array parameter, as an Index base or a call argument (C pointer decay) — the global
+    of an entry kernel's `export[Array]`, or a called kernel's pointer parameter."""
 
     name: str
 
@@ -71,6 +75,13 @@ class Not:
 
 
 @dataclass
+class Inv:
+    """`~x` — bitwise NOT."""
+
+    operand: object
+
+
+@dataclass
 class Index:
     """buf[i] / p[k] — an element load, or the target of an element store."""
 
@@ -88,9 +99,10 @@ class PtrOf:
 
 @dataclass
 class Call:
-    """A by-name call. ParamTable arguments are already folded (channel base Const, slot-index
-    Const, or the table.pulses (base, TableRef, count) triple), Array arguments to ArrayRefs;
-    everything else is an int32/ptr expression."""
+    """A by-name call — a riscq.h / user-header op, or a called kernel's `Function`. ParamTable
+    arguments are already folded (channel base Const, slot-index Const, or the table.pulses
+    (base, TableRef, count) triple), Array arguments to ArrayRefs; everything else is an
+    int32/ptr expression."""
 
     name: str
     args: list
@@ -127,7 +139,7 @@ class While:
 
 @dataclass
 class If:
-    """A RUNTIME if — constant-conditioned ifs were resolved by the front end."""
+    """A RUNTIME if — an `if comptime(...)` was resolved by the front end."""
 
     cond: object
     then: list
@@ -169,6 +181,26 @@ class Table:
 
 
 @dataclass
+class Function:
+    """A @kernel called from a kernel, compiled for ONE call: its compile-time
+    arguments are already folded into `body`, so only the runtime ones are left as parameters —
+    `(name, "int")` passed by value, `(name, "ptr")` an Array passed by reference (`"lptr"` when
+    it is a caller's LOCAL array: plain, not volatile, storage). The backend
+    emits it as an always-inlined C function ahead of its caller."""
+
+    name: str  # the C name: <kernel>__<n>, unique in the program
+    kernel: str  # the python name, for the comment
+    src_file: str
+    def_line: int
+    params: list  # [(name, "int" | "ptr" | "lptr"), ...] in signature order; lptr = a local array
+    locals: dict[str, str]
+    body: list
+    ret: object | None = None  # the returned int expression; None = void
+    ret_line: int = 0
+    local_arrays: dict = field(default_factory=dict)  # local array -> element count
+
+
+@dataclass
 class KernelIR:
     name: str
     src_file: str
@@ -181,3 +213,5 @@ class KernelIR:
     tables: list[Table]  # live ParamTables, resolution order
     body: list
     includes: list[str] = field(default_factory=list)
+    functions: list = field(default_factory=list)  # the called kernels, callee before caller
+    local_arrays: dict = field(default_factory=dict)  # main's local arrays -> element count

@@ -70,7 +70,8 @@ def _tail(log_path: Path, n: int = 30) -> str:
 
 def _sim_main(config_json: Path, build_dir: Path) -> None:
     """Subprocess body: ensure RTL, verilate (cached on RTL hash), run the cocotb bench."""
-    from cocotb.runner import get_runner
+    import cocotb
+    from cocotb_tools.runner import get_runner
 
     rtl_dir = ensure_rtl(config_json, build_dir)
     top_v = rtl_dir / "PulseTableSoc.v"
@@ -79,10 +80,11 @@ def _sim_main(config_json: Path, build_dir: Path) -> None:
 
     runner = get_runner("verilator")
     stamp = sim_build / ".rtl.sha"
-    digest = hashlib.sha256(top_v.read_bytes()).hexdigest()
+    # the verilated binary links this cocotb's libs (RUNPATH), so a cocotb change rebuilds too
+    digest = hashlib.sha256(top_v.read_bytes() + cocotb.__version__.encode()).hexdigest()
     if not (stamp.exists() and stamp.read_text() == digest
             and (sim_build / "PulseTableSoc").exists()):
-        runner.build(verilog_sources=[top_v], hdl_toplevel="PulseTableSoc",
+        runner.build(sources=[top_v], hdl_toplevel="PulseTableSoc",
                      build_dir=sim_build, always=True, build_args=VERILATOR_ARGS)
         stamp.write_text(digest)
 

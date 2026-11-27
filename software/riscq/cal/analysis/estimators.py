@@ -64,10 +64,14 @@ def ramsey_vfit(wf, fringes: dict, carrier_hz: float, m, path: str) -> Estimate:
     return Estimate(True, v, {path: carrier_hz - units.code_to_freq(dcode, m.params)}, data=data)
 
 
-def exp_decay(delays, P, m, path: str) -> Estimate:
-    """T1: P = A·exp(−Δt/τ) + C with A > 0 (P decays 1 → 0); τ reported in seconds."""
+def exp_decay(delays, P, m, path: str, signed: bool = True) -> Estimate:
+    """T1: P = A·exp(−Δt/τ) + C with A > 0 (P decays 1 → 0); τ reported in seconds. An averaged-IQ
+    quadrature has no |0>/|1> orientation, so `signed=False` accepts either sign of A."""
     f = fits.fit_exp_decay(delays, P)
     ok = bool(f.ok and f.params["amp"] > 0)
+    if f.ok and not signed:      # no sign to check: the decay must stand out of the fit's own scatter
+        curve = f.params["amp"] * np.exp(-np.asarray(delays, float) / f.value)
+        ok = bool(np.ptp(curve) > 3 * np.std(np.asarray(P, float) - curve - f.params["offset"]))
     return Estimate(ok, f, {path: f.value / m.params.dsp_freq_hz} if ok else {})
 
 

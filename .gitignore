@@ -12,3 +12,8 @@ simWorkspace
 /bench/
 /src/scratch
 .Xil/
+# Vivado session logs left in the repo root
+/vivado*.jou
+/vivado*.log
+/vivado_pid*.str
+/nlviewcommon.logfile

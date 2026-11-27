@@ -45,7 +45,8 @@ posted link's already-registered seam:
 The piped `cmd` stream is fanned by [`PutLink.demux`](PutLink.md) to one `0x10000`-wide sub-window per
 channel: channel `k` owns `k · 0x10000` of the core's put window — node `k` of
 `putAddrWidth = SocSpecMap.putAddrWidth = 28` ([`SocSpecMap`](SocSpec.md)); nodes past the channel count
-stay unmapped here (the decoder has no CPU-facing registers) and nodes `≥ 16` are system puts for the
+stay unmapped here (the decoder has no CPU-facing registers), node 15 never leaves the
+[`PutBridge`](PutBridge.md) (it is the in-stream wait marker) and nodes `≥ 16` are system puts for the
 board hub ([`PutLink.nonLocal`](PutLink.md)). `mkChannel` is the one place a kind is named:
 
 | `kind` | Block | Datapath |
@@ -63,8 +64,8 @@ DAC carries only the real lane, so the imaginary cone is tied off inside the gen
 prunes the dead DSPs (see [`SOC_TIPS.md`](SOC_TIPS.md) §7.7).
 
 **Exactly one `demod` channel per core** (a `require` — one decoder, one ADC). Its complex `carrier` Flow
-feeds `decoder.io.carrier` through one register stage, so a scheduled, envelope-weighted matched filter
-replaces the old free-running LO — and the carrier's `valid` **is** the decoder's integration window
+feeds `decoder.io.carrier` through one register stage, so the decoder's LO is a scheduled,
+envelope-weighted matched filter — and the carrier's `valid` **is** the decoder's integration window
 ([ReadoutDecoder](../dsp/ReadoutDecoder.md)): the envelope batch `env[base+i]`
 weights integrated batch `startTime+i` by construction (verified bit-exact by `DemodDecoderSim`).
 

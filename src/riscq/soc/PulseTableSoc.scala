@@ -54,10 +54,11 @@ class PulseTableSoc(
     //   - `aluNoFastForward` drops the srcA fast-forward → interlocks every 1-ahead RAW (small IPC cost),
     //     taking the ALU-result-mux→RD_DATA→forward loop off the path;
     //   - `aluResultOneHot` builds the ALU result mux as a balanced one-hot masked-OR cone (zero IPC);
-    //   - `pcRegMaxFanout = 16` replicates the route-dominated fetch predicted-PC register.
+    //   - `pcRegMaxFanout = 16` replicates the route-dominated fetch predicted-PC register;
+    //   - `storeNoRsp` completes a store when the posted-store shim takes it: one cycle per store, not two.
     // Pass `RiscqParam()` to A/B the pre-opt core.
     val coreParam: RiscqParam = RiscqParam(gshareMem = true, csrWarl = true,
-      aluNoFastForward = true, aluResultOneHot = true, pcRegMaxFanout = 16),
+      aluNoFastForward = true, aluResultOneHot = true, pcRegMaxFanout = 16, storeNoRsp = true),
     // host window: the PS physical address width.
     val hostMemAddrWidth: Int = 40,
 ) extends Zcu216Top(dacNum = spec.dacNum, adcNum = spec.adcNum, dacBatch = 16, adcBatch = 4, dataWidth = 16, vivado = vivado,
@@ -165,9 +166,12 @@ class PulseTableSoc(
       t
     }
 
+    // fetchLatency covers the fetch round trip in RiscvSoc — one pipe stage out, the UltraRAM's 3-cycle
+    // read, one pipe stage back — so a word arrives every cycle. One slot short, straight-line code
+    // runs at 5 instructions per 6 cycles.
     def cp(core: CoreSpec) = coreParam.copy(
       fetchPcWidth = Some(log2Up(core.memDepth) + 2),
-      fetchLatency = 4,
+      fetchLatency = 5,
       withMul = core.withMul)
     val riscqCores = spec.cores.toList.zipWithIndex.map { case (core, i) =>
       RiscqRfWithPulseTableFiber(
@@ -430,7 +434,7 @@ object PulseTableSoc {
       withTest: Boolean = false,
       vivado: Boolean = false,
       coreParam: RiscqParam = RiscqParam(gshareMem = true, csrWarl = true,
-        aluNoFastForward = true, aluResultOneHot = true, pcRegMaxFanout = 16),
+        aluNoFastForward = true, aluResultOneHot = true, pcRegMaxFanout = 16, storeNoRsp = true),
       readoutInterp: Int = 16,
       gateInterp: Int = 4,
       demodInterp: Int = 4,

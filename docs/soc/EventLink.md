@@ -107,8 +107,8 @@ not a hardware clear: the level holds the *previous* window's result high throug
 a `play` and the window opening, so software waits past the window's opening
 (`wait_until(t + RQ_RO_LEAD)`) before reading — past `winStart` the stale level has dropped, so the
 halting read can only return the new window.
-This contract is **unchanged** by the put refactor; the settled result lands two cycles later than the
-single wide beat did, inside `READOUT_LEAD`'s margin.
+Serialising the settled result into three puts delays the rebuilt level by two cycles, inside
+`READOUT_LEAD`'s margin.
 
 ### `LatestSink` / `MailboxSink` — the cross-core kinds
 
@@ -143,7 +143,7 @@ The firmware ops are `pop_event` / `event_word` / `event_time` / `event_seq` / `
 The up-path adds `linkPipe` plain `RegNext` stages (default 4) plus the serialisation (one cycle per
 put, three for a settled readout result), absorbed like the down-link. The sink read and its halt are
 local single-cycle arcs. Pipe depth is a floorplan knob, never a timing-closure one. Boundary width:
-`12 + 32 + valid` wires, down from the typed beat's `67 … 100`.
+`12 + 32 + valid` wires.
 
 ## Verification
 

@@ -33,6 +33,16 @@ static inline void wait_until(uint32_t t) {
     (void)RQ_MMIO(RQ_CTRL_WAIT_TIME_CMP);   /* read HALTS until time + 3 >= timeCmp */
 }
 
+/* Pace the PUTS, not the CPU: every posted write issued after this one (plays, fires, parameter and
+ * system puts, of any channel) leaves the core no earlier than batch time t. The CPU runs on; it only
+ * stalls once about eight stores are queued behind the hold. One store where wait_until is a store and
+ * a halting read. The usual form is
+ *   hold_puts_until(t - RQ_HOLD_LEAD);  play(ch, slot, t);
+ * A halting read, a RAM store and a host-window store wait for every earlier put to leave, so they
+ * wait out the hold as well — `hold_puts_until(t); play(...); now()` returns after t, and the exit
+ * sequence's status store keeps `done` behind the last held put. */
+static inline void hold_puts_until(uint32_t t) { RQ_MMIO(RQ_PUT_WAIT) = t; }
+
 /* ── pulse programming (posted writes, ordered; args pre-seated in data[31:16], written raw) ── */
 static inline void set_freq(uint32_t ch, int32_t code) {
     RQ_MMIO(ch + RQ_FREQ) = code;
@@ -57,10 +67,12 @@ static inline void set_start(uint32_t ch, uint32_t t) {
 static inline void fire(uint32_t ch, uint32_t slot) {
     RQ_MMIO(ch + RQ_FIRE) = slot;            /* slot index in the low bits */
 }
-/* Absolute-time fire: the explicit set_start wins over any pending auto-advance (same-beat). */
+/* Absolute-time fire in ONE store: set_start(ch, t) + fire(ch, slot) on the same beat — the slot
+ * index rides in the address, the data word is the start time. The explicit start time wins over
+ * any pending auto-advance, and the fired slot's dur then advances it, so bare fires after a play
+ * continue the train. */
 static inline void play(uint32_t ch, uint32_t slot, uint32_t t) {
-    set_start(ch, t);
-    fire(ch, slot);
+    RQ_MMIO(ch + RQ_PLAY_AT + 4 * slot) = t;
 }
 
 /* virtual-Z frame rotation: added (mod 2^16 = one turn) to the fired slot's phase, CAPTURED AT

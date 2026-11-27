@@ -102,8 +102,9 @@ chosen from `pulseNum`) and the DSP options
 (`prescaleAmp`, `saturate`, `phasorMethod`); `PulseDriveChannel` additionally has `realOutput` and the
 `useAligned` scheduler A/B, which `DemodChannel` fixes (`realOutput = false`, no `dcOffset`). Both use the
 `PulseParamBuffer` RF layout (`fire`@0, `freq`@4, `phaseOffset`@0xC, `table[i]`@`(i+1)*0x10`,
-`startTime`@0x4100). `RiscqRfWithPulseTableFiber`'s `posted` area builds one channel per
-`ChannelSpec` (its `mkChannel` dispatch on `kind`), each off its own demuxed RF sub-window, and connects
+`startTime`@0x4100, `playAt[i]`@`0x8000 + 4*i`). A pulse takes the `phaseOffset` written before its
+own fire beat (the buffer's export stage), so the next gate's frame can be written right behind a fire.
+`RiscqRfWithPulseTableFiber`'s `posted` area builds one channel per `ChannelSpec` (its `mkChannel` dispatch on `kind`), each off its own demuxed RF sub-window, and connects
 the envelope RAMs.
 
 ## Verification

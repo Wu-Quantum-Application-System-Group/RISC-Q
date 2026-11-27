@@ -74,7 +74,7 @@ The conditional branches also register SrcPlugin's `SRC2_RS2`/`DO_SUB`/`CMP_UNSI
 - **`lateBadTarget`** (default off) — move the 32-bit target compare *itself* off the executeAt
   adder cone and run it at `jumpAt`, registering only `TARGET_ALIGNED` plus a cheap direction-mispredict
   bit (`DIR_MISPREDICT`). Baseline keeps the compare at executeAt (chained after the JALR adder). It
-  regressed in the fmax campaign and stays flag-gated.
+  regressed fmax, so it stays off and flag-gated.
 
 ## Latency / timing
 

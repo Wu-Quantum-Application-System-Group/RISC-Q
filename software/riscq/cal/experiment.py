@@ -1,7 +1,7 @@
 """Experiment: the ONE runner. Per key (a qubit label): resolve
 the sequence's gates, compile it (riscq.cal.sequence), size the grid period ONCE from its
-longest point (R9; the kernel shortens it per point by the header's `seq_slack`), compile
-`k_batched` for every core it touches with the generated header,
+longest point (R9; the kernel shortens it per point by the plan's `slack`), compile
+`k_batched` for every core it touches on that core's plan of the sequence,
 then `rq.setup` + one `rq.rerun` per point of the Params' cartesian product, decoding each
 reading core's `out` through the Measure. What 31 `run()`s did by hand."""
 
@@ -17,15 +17,13 @@ from riscq.cal import base
 from riscq.cal.axes import Param
 from riscq.cal.batched import NONE, k_batched
 from riscq.cal.measure import Measure
-from riscq.cal.sequence import compile_sequence, emit_header
+from riscq.cal.listing import listing
+from riscq.cal.sequence import compile_sequence, lower
 from riscq.lang import Array, Group, compile_kernel
 from riscq.pulses import units
 
 
-def _ident(label: str) -> str:
-    """The label as a C-identifier-safe file-name piece (it names the include, so a program's
-    c_source says which experiment it is)."""
-    return "".join(c if c.isalnum() or c == "_" else "_" for c in label) + "_" if label else ""
+_UNIT = {"amp": "", "freq": " Hz", "dur": " s", "wait": " s", "phase": " rad"}   # of Axis.values
 
 
 @dataclass
@@ -38,6 +36,7 @@ class Series:
     codes: list = field(default_factory=list)
     y: object = None
     params: tuple = ()
+    iq: object = None      # the mean IQ behind `y`, when the readout is an averaged quadrature
 
 
 class Experiment:
@@ -102,14 +101,41 @@ class Experiment:
                 s.y = s.y[()]
         return series
 
+    def show(self, m) -> str:
+        """What every core executes for this experiment on the build `m`, as text
+        (riscq.cal.listing) — no driver needed, nothing compiled to C."""
+        built = self.build(m)
+        legend = []                                   # what a, b, r0.. are in the plans below
+        for q in self.keys:
+            axes, who = self.compiled[q][1], f" of {q}" if len(self.keys) > 1 else ""
+            legend += [f"{s} = {ax.x0} + i*{ax.dx}: the {ax.kind} axis{who}, {ax.n} points, "
+                       f"{ax.values[0]:.4g} .. {ax.values[-1]:.4g}{_UNIT[ax.kind]}"
+                       for s, ax in zip("ab", axes)]
+            if axes and axes[0].coupled is not None:
+                legend.append(f"b: the frame advance coupled to a{who}")
+        legend += [f"r{i}: {p.name}, {p.n} reruns, {p.range[0]} .. {p.range[1]}"
+                   for i, p in enumerate(self.params)]
+        return "\n\n".join(["\n".join(legend)] * bool(legend)
+                           + [listing(plan, m, core, run) for core, (plan, _, run)
+                              in sorted(built.items())])
+
     def compile(self, drv) -> tuple:
         """Compile every core's program and `rq.setup` them → (progs, res-signs, timeout). `run`
         is this plus the rerun loop; a test that drives the reruns itself (tests/probe.py) calls
         this and then reruns `progs` with its own params."""
-        m = self._m = base.socmap(drv)
+        m = base.socmap(drv)
+        self.progs = {core: compile_kernel(k_batched, m, core=core, seq=plan, tables=tables, **run)
+                      for core, (plan, tables, run) in self.build(m).items()}
+        rq.setup(drv, m, self.progs)
+        return self.progs, self._signs, self._timeout
+
+    def build(self, m) -> dict:
+        """The experiment on the build `m`, host-only: {core: (its Plan, its tables, k_batched's
+        other bindings)}. `compile` makes a program of each; `show` prints the plans."""
+        self._m = m
         cfg = self.cfg
         herald = bool(next(iter(self.measures.values())).herald)
-        progs, timeout, signs, plans = {}, 0, {}, {}
+        built, timeout, signs, plans = {}, 0, {}, {}
         for q in self.keys:
             meas = self.measures[q]
             axes = tuple(self.axes[q])
@@ -155,21 +181,20 @@ class Experiment:
             fixed.update({f"r{i}": 0 for i in range(len(self.params), 4)})
             for core in cores:
                 r = rcore.get(core)
-                hdr = emit_header(comp, core, minfo[r] if r is not None else None, self.label)
-                progs[core] = compile_kernel(
-                    k_batched, m, core=core, grp=grp, tables=comp.tables.for_core(core),
-                    include=[(f"seq_{_ident(self.label)}core{core}.h", hdr)],
+                tables = comp.tables.for_core(core)
+                plan = lower(comp, core, tables, minfo[r] if r is not None else None, self.label)
+                built[core] = (plan, tables, dict(
+                    grp=grp,
                     out=Array(meas.out_size(npts, self.shots), host=meas.host) if r is not None
                     else Array(1),
                     npts=npts, shots=self.shots, period=period,
                     mode=meas.kernel_mode if r is not None else NONE,
-                    herald=int(herald and r is not None), hoff=hoff, sh=meas.sh, **fixed)
+                    herald=int(herald and r is not None), hoff=hoff, sh=meas.sh, **fixed))
             self.compiled[q] = (comp, axes, rcore, npts)
             signs[q] = {r: base.res_sign(cfg, r) for r in reads}
             timeout = max(timeout, base.batch_timeout(npts * self.shots * period))
-        self.progs = progs
-        rq.setup(drv, m, progs)
-        return progs, signs, timeout
+        self._signs, self._timeout = signs, timeout
+        return built
 
 
 def _pad_tables(tables, cores) -> None:

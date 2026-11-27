@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="white-space:pre" width="980" height="760" viewBox="0 0 980 760" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <rect width="980" height="760" fill="#ffffff"/>
+  <text x="490" y="22" text-anchor="middle" font-size="16" font-weight="bold" fill="#222">Fig. 2 — a ParamTable, from Python to the DAC</text>
+
+  <!-- swimlane labels -->
+  <rect x="8" y="34" width="964" height="176" rx="6" fill="#f5f8ff"/>
+  <rect x="8" y="216" width="964" height="100" rx="6" fill="#faf5ff"/>
+  <rect x="8" y="322" width="964" height="300" rx="6" fill="#fffaf0"/>
+  <text x="18" y="50" font-size="11" font-weight="bold" fill="#1a73e8">1. COMPILE TIME (host Python)</text>
+  <text x="18" y="232" font-size="11" font-weight="bold" fill="#8430ce">2. LOADED BY THE HOST (riscq.run.setup)</text>
+  <text x="18" y="338" font-size="11" font-weight="bold" fill="#e37400">3. RUN TIME (core → channel)</text>
+
+  <!-- ① ParamTable -->
+  <rect x="20" y="60" width="330" height="140" rx="6" fill="#fff" stroke="#1a73e8"/>
+  <text x="32" y="80" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">gate = ParamTable(</text>
+  <text x="32" y="96" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">  m.channel_named("gate"),  # channel 0</text>
+  <text x="32" y="112" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">  3.1e9,                    # carrier</text>
+  <text x="32" y="128" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">  {"x90":   Pulse(g, amp=0.25),</text>
+  <text x="32" y="144" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">   "x180":  Pulse(g, amp=0.50),</text>
+  <text x="32" y="160" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">   "mx180": Pulse(g, amp=0.50, phase=π)})</text>
+  <text x="32" y="178" font-size="11" fill="#555">dict order = slot order: x90 → 0, x180 → 1, mx180 → 2</text>
+  <text x="32" y="193" font-size="11" fill="#555">g = 64-sample gaussian (complex SF16 envelope)</text>
+
+  <line x1="350" y1="130" x2="392" y2="130" stroke="#444" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="371" y="120" text-anchor="middle" font-size="10" fill="#444">compile</text>
+
+  <!-- slot codes -->
+  <rect x="394" y="60" width="292" height="140" rx="6" fill="#fff" stroke="#1a73e8"/>
+  <text x="540" y="78" text-anchor="middle" font-weight="bold">slot codes (Program.tables)</text>
+  <g font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" font-weight="bold" fill="#555"><text x="404" y="100">slot</text><text x="476" y="100">phase</text><text x="532" y="100">amp</text><text x="584" y="100">env</text><text x="624" y="100">dur</text></g>
+  <g font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11"><text x="404" y="118">0 x90</text><text x="476" y="118">0</text><text x="532" y="118">4974</text><text x="584" y="118">0</text><text x="624" y="118">16</text></g>
+  <g font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11"><text x="404" y="136">1 x180</text><text x="476" y="136">0</text><text x="532" y="136">9948</text><text x="584" y="136">0</text><text x="624" y="136">16</text></g>
+  <g font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11"><text x="404" y="154">2 mx180</text><text x="476" y="154">-32768</text><text x="532" y="154">9948</text><text x="584" y="154">0</text><text x="624" y="154">16</text></g>
+  <text x="404" y="176" font-size="10.5" fill="#555">amp = round(0.25 · 19896) · phase π = −32768</text>
+  <text x="404" y="192" font-size="10.5" fill="#555">dur = 16 batches · one envelope, stored once</text>
+
+  <!-- envelope image -->
+  <rect x="706" y="60" width="256" height="140" rx="6" fill="#fff" stroke="#1a73e8"/>
+  <text x="834" y="78" text-anchor="middle" font-weight="bold">envelope image (Program.envelopes)</text>
+  <text x="716" y="100" font-size="11">16 lines × 4 words, one word per sample:</text>
+  <text x="716" y="116" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">word = im[31:16] | re[15:0]</text>
+  <g stroke="#1a73e8" fill="#e8f0fe">
+    <rect x="716" y="128" width="14" height="10"/><rect x="730" y="128" width="14" height="10"/><rect x="744" y="128" width="14" height="10"/><rect x="758" y="128" width="14" height="10"/>
+    <rect x="716" y="138" width="14" height="10"/><rect x="730" y="138" width="14" height="10"/><rect x="744" y="138" width="14" height="10"/><rect x="758" y="138" width="14" height="10"/>
+    <rect x="716" y="148" width="14" height="10"/><rect x="730" y="148" width="14" height="10"/><rect x="744" y="148" width="14" height="10"/><rect x="758" y="148" width="14" height="10"/>
+  </g>
+  <text x="780" y="140" font-size="10.5" fill="#555">line 0, 1, 2 …</text>
+  <text x="780" y="156" font-size="10.5" fill="#555">(1 line = 1 batch)</text>
+  <text x="716" y="180" font-size="10.5" fill="#555">the generator interpolates each 4-sample</text>
+  <text x="716" y="194" font-size="10.5" fill="#555">line to the 16 DAC samples of a batch</text>
+
+  <!-- ② loaded -->
+  <rect x="394" y="244" width="292" height="62" rx="6" fill="#fff" stroke="#8430ce"/>
+  <text x="540" y="262" text-anchor="middle" font-weight="bold" fill="#8430ce">core RAM, .data (load_tables)</text>
+  <text x="540" y="280" text-anchor="middle" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">volatile struct rq_slot gate[3];</text>
+  <text x="540" y="296" text-anchor="middle" font-size="10.5" fill="#555">{phase, amp, env, dur} per slot — retunable: write_slot</text>
+  <line x1="540" y1="200" x2="540" y2="244" stroke="#8430ce" stroke-width="1.5" marker-end="url(#a)"/>
+
+  <rect x="706" y="244" width="256" height="62" rx="6" fill="#fff" stroke="#8430ce"/>
+  <text x="834" y="262" text-anchor="middle" font-weight="bold" fill="#8430ce">gate envelope RAM (load_envelopes)</text>
+  <text x="834" y="280" text-anchor="middle" font-size="11">4096 lines · host-write-only</text>
+  <text x="834" y="296" text-anchor="middle" font-size="10.5" fill="#555">read by the generator, never by the CPU</text>
+  <line x1="834" y1="200" x2="834" y2="244" stroke="#8430ce" stroke-width="1.5" marker-end="url(#a)"/>
+
+  <!-- ③ kernel -->
+  <rect x="20" y="350" width="330" height="262" rx="6" fill="#fff" stroke="#188038"/>
+  <text x="185" y="368" text-anchor="middle" font-weight="bold" fill="#188038">kernel → C (each op is ≤ a few stores)</text>
+  <text x="30" y="392" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">init_pulse_params(gate.pulses)</text>
+  <text x="40" y="408" font-size="10.5" fill="#555">C: init_pulse_params(RF_CH0, gate, 3): fill rows 0, 1, 2</text>
+  <text x="30" y="432" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">set_freq(gate.ch, gate.freq)</text>
+  <text x="40" y="448" font-size="10.5" fill="#555">C: set_freq(RF_CH0, 0x63330000): the shared carrier</text>
+  <text x="30" y="472" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">set_amp(gate.ch, gate["x180"], a)</text>
+  <text x="40" y="488" font-size="10.5" fill="#555">C: set_amp(RF_CH0, 1, a): one field of row 1</text>
+  <text x="30" y="512" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">play(gate.ch, gate["x180"], t)</text>
+  <text x="40" y="528" font-size="10.5" fill="#555">C: play(RF_CH0, 1, t): trigger slot 1 at time t</text>
+  <text x="30" y="552" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">fire(gate.ch, gate["x90"])</text>
+  <text x="40" y="568" font-size="10.5" fill="#555">C: fire(RF_CH0, 0): trigger slot 0 at startTime,</text>
+  <text x="40" y="582" font-size="10.5" fill="#555">   then startTime += dur (back-to-back trains)</text>
+  <text x="185" y="602" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#188038">a trigger is one store: a slot index (+ a time)</text>
+  <path d="M394,290 L372,290 L372,400 L352,400" fill="none" stroke="#8430ce" stroke-width="1.5" marker-end="url(#a)" stroke-dasharray="4 2"/>
+  <text x="366" y="282" text-anchor="end" font-size="10.5" fill="#8430ce">init_pulse_params reads it</text>
+
+  <line x1="350" y1="518" x2="400" y2="433" stroke="#e37400" stroke-width="2.5" marker-end="url(#a)"/>
+  <text x="362" y="466" text-anchor="middle" font-size="10" fill="#e37400" transform="rotate(-59.5 362 466)">index 1, t</text>
+
+  <!-- register file -->
+  <rect x="394" y="350" width="292" height="262" rx="6" fill="#fef7e0" stroke="#e37400" stroke-width="1.5"/>
+  <text x="540" y="368" text-anchor="middle" font-weight="bold">PulseParamBuffer: a table of slots</text>
+  <g font-size="10.5" font-weight="bold" fill="#555"><text x="410" y="388">slot</text><text x="490" y="388">phase</text><text x="540" y="388">amp</text><text x="590" y="388">env</text><text x="630" y="388">dur</text></g>
+  <rect x="404" y="396" width="272" height="22" fill="#fff" stroke="#1a73e8" stroke-width="1.2"/>
+  <rect x="404" y="396" width="5" height="22" fill="#1a73e8"/>
+  <g font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11"><text x="414" y="411"><tspan font-weight="bold">0</tspan> x90</text><text x="490" y="411">0</text><text x="540" y="411">4974</text><text x="590" y="411">0</text><text x="630" y="411">16</text></g>
+  <rect x="404" y="422" width="272" height="22" fill="#fff3e0" stroke="#e37400" stroke-width="2.5"/>
+  <rect x="404" y="422" width="5" height="22" fill="#e37400"/>
+  <g font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11"><text x="414" y="437"><tspan font-weight="bold">1</tspan> x180</text><text x="490" y="437">0</text><text x="540" y="437">9948</text><text x="590" y="437">0</text><text x="630" y="437">16</text></g>
+  <rect x="404" y="448" width="272" height="22" fill="#fff" stroke="#8430ce" stroke-width="1.2"/>
+  <rect x="404" y="448" width="5" height="22" fill="#8430ce"/>
+  <g font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11"><text x="414" y="463"><tspan font-weight="bold">2</tspan> mx180</text><text x="490" y="463">π</text><text x="540" y="463">9948</text><text x="590" y="463">0</text><text x="630" y="463">16</text></g>
+  <rect x="404" y="474" width="272" height="20" fill="#f7f7f7" stroke="#bbb" stroke-dasharray="3 2"/>
+  <text x="414" y="488" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="10.5" fill="#999">3 ... 31  (free)</text>
+  <rect x="404" y="502" width="272" height="36" rx="4" fill="#fff" stroke="#888"/>
+  <text x="540" y="516" text-anchor="middle" font-size="10.5" font-weight="bold">shared by every slot</text>
+  <text x="540" y="531" text-anchor="middle" font-size="10.5">carrier freq · phase offset · DC offset · startTime</text>
+  <text x="404" y="556" font-size="10.5" fill="#555">A trigger names one row. The fire copies that row,</text>
+  <text x="404" y="571" font-size="10.5" fill="#555">with its start time, into the generator's queues;</text>
+  <text x="404" y="586" font-size="10.5" fill="#555">the row stays, so a slot can play any number of times.</text>
+  <text x="404" y="604" font-size="10.5" font-weight="bold" fill="#e37400">In detail: Fig. 2b</text>
+
+  <line x1="686" y1="430" x2="704" y2="430" stroke="#e37400" stroke-width="2.5" marker-end="url(#a)"/>
+
+  <!-- generator -->
+  <rect x="706" y="350" width="256" height="262" rx="6" fill="#fef7e0" stroke="#e37400" stroke-width="1.5"/>
+  <text x="834" y="368" text-anchor="middle" font-weight="bold">PulseGenerator</text>
+  <g font-size="10.5">
+    <rect x="716" y="380" width="96" height="86" rx="4" fill="#fff" stroke="#e37400"/>
+    <text x="764" y="396" text-anchor="middle" font-weight="bold">TimedQueues</text>
+    <text x="764" y="412" text-anchor="middle">amp · phase</text>
+    <text x="764" y="426" text-anchor="middle">freq · env · dur</text>
+    <text x="764" y="444" text-anchor="middle" fill="#555">each pops at</text>
+    <text x="764" y="458" text-anchor="middle" fill="#555">t − its latency</text>
+    <rect x="828" y="380" width="124" height="38" rx="4" fill="#fff" stroke="#e37400"/>
+    <text x="890" y="396" text-anchor="middle" font-weight="bold">carrier (NCO+CORDIC)</text>
+    <text x="890" y="410" text-anchor="middle">freq, phase + offset</text>
+    <rect x="828" y="428" width="124" height="38" rx="4" fill="#fff" stroke="#e37400"/>
+    <text x="890" y="444" text-anchor="middle" font-weight="bold">EnvelopeReader</text>
+    <text x="890" y="458" text-anchor="middle">env line, ×4 interp</text>
+    <line x1="812" y1="399" x2="828" y2="399" stroke="#444" marker-end="url(#a)"/>
+    <line x1="812" y1="447" x2="828" y2="447" stroke="#444" marker-end="url(#a)"/>
+    <rect x="740" y="484" width="190" height="52" rx="4" fill="#fff" stroke="#e37400"/>
+    <text x="835" y="502" text-anchor="middle" font-weight="bold">env × carrier × amp</text>
+    <text x="835" y="518" text-anchor="middle">gated to [t, t + dur)</text>
+    <text x="835" y="530" text-anchor="middle" fill="#555">16 samples / batch</text>
+    <line x1="890" y1="466" x2="870" y2="484" stroke="#444" marker-end="url(#a)"/>
+    <line x1="890" y1="418" x2="890" y2="428" stroke="#444" stroke-dasharray="2 2"/>
+  </g>
+  <rect x="790" y="556" width="90" height="36" rx="6" fill="#eee" stroke="#555"/>
+  <text x="835" y="579" text-anchor="middle" font-weight="bold">DAC 0</text>
+  <line x1="835" y1="536" x2="835" y2="556" stroke="#444" stroke-width="1.5" marker-end="url(#a)"/>
+  <path d="M957,306 L957,447 L953,447" fill="none" stroke="#8430ce" stroke-width="1.5" stroke-dasharray="4 2" marker-end="url(#a)"/>
+  <text x="952" y="330" text-anchor="end" font-size="10" fill="#8430ce">lines</text>
+
+  <!-- timeline -->
+  <text x="18" y="646" font-size="11" font-weight="bold" fill="#333">4. TIMING: schedule in the future, by LEAD batches</text>
+  <line x1="60" y1="710" x2="890" y2="710" stroke="#333" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="896" y="714" font-size="11">batch time</text>
+  <line x1="120" y1="700" x2="120" y2="720" stroke="#188038" stroke-width="2"/>
+  <text x="120" y="694" text-anchor="middle" font-size="11" fill="#188038">t0 = now()</text>
+  <text x="120" y="736" text-anchor="middle" font-size="10.5" fill="#555">CPU: play(ch, s, t0 + LEAD)</text>
+  <rect x="140" y="702" width="380" height="16" fill="#fef7e0" stroke="#e37400"/>
+  <text x="330" y="714" text-anchor="middle" font-size="10.5">store travels, queues wait; the CPU is free to run on</text>
+  <line x1="560" y1="696" x2="560" y2="724" stroke="#e37400" stroke-width="2"/>
+  <text x="560" y="690" text-anchor="middle" font-size="11" fill="#e37400">t = t0 + LEAD (88)</text>
+  <rect x="560" y="702" width="160" height="16" fill="#1a73e8" opacity="0.75"/>
+  <text x="640" y="714" text-anchor="middle" font-size="10.5" fill="#fff">pulse on the DAC</text>
+  <line x1="720" y1="696" x2="720" y2="724" stroke="#1a73e8" stroke-width="2"/>
+  <text x="720" y="690" text-anchor="middle" font-size="11" fill="#1a73e8">t + dur</text>
+  <text x="490" y="752" text-anchor="middle" font-size="11" fill="#333">Too small a lead (or scheduling from a stale t after a halting read) makes the store arrive late: the pulse is lost or plays stale parameters.</text>
+</svg>

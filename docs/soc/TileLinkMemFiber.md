@@ -31,12 +31,14 @@ write-only fiber for host loading.
   write clock-enables) drop out — bit-identical, fewer FFs.
 - **`TileLinkCpuMemFiber` is the stripped-down variant — valid *only* on the CPU bus.** It removes the
   reorder buffer and the elastic pipeline stages entirely: a plain fixed-latency in-order slave
-  (`a.ready := True` ⇒ fetch sustains IPC = 1; the response is `Delay`ed by the storage's fixed read
-  `latency` — `1 + outReg` for a `Bram`, `pipeNum + 2` for a `Uram`/`HalfUram` — to line up with
-  `io.port.rdata`). This is sound because **both CPU masters hold `d.ready` permanently
+  (`a.ready := True`, so it never slows a fetch; the response is `Delay`ed by `latency`, the storage's
+  exact read latency — 2 for the block RAM with its output register, 3 for the UltraRAM — to line up
+  with `io.port.rdata`). This is sound because **both CPU masters hold `d.ready` permanently
   high** — [FetchPlugin](../riscv/FetchPlugin.md)'s `iBus.d.ready := True` and the
-  [LsuPlugin](../riscv/LsuPlugin.md) data path through `DataMemBusToTilelink` (single-outstanding,
-  `d.ready := True`) — and the host master, which *does* overlap fetch (a mid-run global rewrite, a
+  [LsuPlugin](../riscv/LsuPlugin.md) data path through `DataMemBusToTilelink` (`d.ready := True`;
+  the [PostedStoreShim](PostedStoreShim.md) ahead of it keeps several RAM stores in flight but never
+  together with a transaction to another slave, so no other response competes for the data bus's `d`
+  arbiter) — and the host master, which *does* overlap fetch (a mid-run global rewrite, a
   result read-back), can never have more responses outstanding than the path back to it can hold.
   That is the real invariant, and it is arithmetic, not a usage rule:
   **`Axi4ToTilelinkFiber(slotsCount)` ≤ the d-channel buffering between this slave and that bridge.**

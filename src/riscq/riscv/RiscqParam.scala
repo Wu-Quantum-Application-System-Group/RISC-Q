@@ -132,6 +132,13 @@ case class RiscqParam(
     //     `valid → … → mstatusMie → mtvec → mscratch/CE` chain). 0 = off.
     //     Bit-exact (attribute only). See CsrPlugin.
     csrCommitMaxFanout: Int = 0,
+    //   storeNoRsp: a store completes when the data bus TAKES its command (`dBus.cmd.fire`) instead of
+    //     halting executeAt for a response — one cycle per store where it was two. The bus must then
+    //     answer loads only: `PostedStoreShim(ackStores = false)` in the SoC (RiscqFiber sets it from this
+    //     flag), `SimMem` in the core sims. The stage still halts on a store while the bus is not ready
+    //     (the store buffer is full). Architecturally identical — RVLS bit-exact. Default off = every
+    //     access waits for `rsp`. See LsuPlugin.
+    storeNoRsp: Boolean = false,
     // NOTE: several bit-exact levers are now BAKED IN — always on, no longer flags: parallel per-CSR
     //   commit, the LSU pure-data snapshot select, the registered load down-shift, the mispredict kept off
     //   the LSU/Mul halt, pre-decoded env ops, plus the MAX_FANOUT=16 caps on the jumpAt mispredict root

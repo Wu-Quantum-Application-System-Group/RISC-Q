@@ -18,9 +18,11 @@ counter, [PulseTableSoc](PulseTableSoc.md)); everything the CPU reads here is th
 
 - `time`@0xbff8 — the current batch time, a registered copy of the external `time` input.
 - `timeCmp`@0x4000 — a software-written compare value (read/write).
-- `waitTimeCmp`@0x4008 — a read that **halts the bus** until `time + delay ≥ timeCmp` (`delay = 3`). This
-  is the spin-wait the control software blocks on: the CPU stalls until the wall clock catches up to a
-  scheduled instant, then proceeds to fire pulses.
+- `waitTimeCmp`@0x4008 — a read that **halts the bus** until `time + delay ≥ timeCmp` (`delay = 3`),
+  compared as the signed distance `timeCmp − (time + delay)` so it stays correct across the 2^32 wrap.
+  This is the spin-wait the control software blocks on: the CPU stalls until the wall clock catches up
+  to a scheduled instant, then proceeds to fire pulses. (To pace only the puts and let the CPU run on,
+  `hold_puts_until` stores a wait marker to the put bridge instead — [PutBridge](PutBridge.md).)
 
 Why a local halt: the halt arc must be short, so the `time` net is pipelined down to the core region and the
 compare is done core-locally — the CPU never blocks on a long bus round-trip. The few cycles of `delay`
@@ -39,19 +41,15 @@ run boundary, so a stale flag from the previous run cannot race the next poll an
 zero anything. `RiscvSoc` pipelines it out as a plain `done` port; [PulseTableSoc](PulseTableSoc.md) packs
 every core's bit into one read-only word at host-control `0x50`, which is what `riscq.run.poll_done` reads.
 
-Why a register rather than the `__rq_status` word it replaced: polling a word in the core's RAM is a Get
+Why a register rather than the `__rq_status` word in RAM: polling a word in the core's RAM is a Get
 on the RAM port that instruction fetch shares with the host image-load master. One register keeps
 completion off that port entirely and covers every core in a single host read. `__rq_status` remains, carrying RUNNING and
-the program's exit code, but the host no longer polls it.
-
-## What was here: `HostMemMap`
-
-There is no host→core mailbox in the tree — the old `HostMemMap` (`fromHost`) was removed. All host→core input is D-RAM
-writes to named globals.
+the program's exit code, but the host does not poll it.
 
 ## What is *not* here
 
-- **`startTime`** is no longer a control-block register: under the posted link it is **per-buffer**, written
+- **A host→core mailbox.** All host→core input is D-RAM writes to named globals.
+- **`startTime`** is not a control-block register: under the posted link it is **per-buffer**, written
   down the `Put` stream into each [PulseParamBuffer](PulseParamBuffer.md) (`@0x4100` within the channel's
   window). The control-map sim adds a local `startTime` reg only to exercise a write; production
   `startTime` rides the link.
@@ -81,5 +79,5 @@ mill runMain riscq.soc.sim.HostWindowCpuSim
 
 - [MemMapFiber](MemMapFiber.md) — the TileLink slave the mappings are contributed to.
 - [EventLink](EventLink.md) — the other (crossing) RF read path: the up-link and its sinks.
-- [PulseParamBuffer](PulseParamBuffer.md) — where `startTime` now lives.
+- [PulseParamBuffer](PulseParamBuffer.md) — where `startTime` lives.
 - [RiscqRfWithPulseTableFiber](RiscqRfWithPulseTableFiber.md) / [PulseTableSoc](PulseTableSoc.md) — the core and the `time` source.

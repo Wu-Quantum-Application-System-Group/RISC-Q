@@ -9,9 +9,10 @@ description = "Control software for the riscq PulseTableSoc"
 requires-python = ">=3.10"
 dependencies = ["numpy", "Pyro5"]
 
-# scipy is host-side only (riscq.cal.fits); the offline board install stays numpy+Pyro5
+# scipy (riscq.cal.fits) and pyyaml (riscq.cal.config + the qcal/slab adapters) are host-side only;
+# the offline board install stays numpy+Pyro5
 [project.optional-dependencies]
-cal = ["scipy"]
+cal = ["scipy", "pyyaml"]
 
 [project.scripts]
 riscq-board-server = "riscq.board.server:main"

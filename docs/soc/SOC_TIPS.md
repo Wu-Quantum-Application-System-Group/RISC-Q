@@ -221,6 +221,14 @@ CPU is the sole `dBus` master). Mechanics that bit:
 
 - **`PulseTableTerm` field widths** must match their destination `PulseGenerator.io` port widths
   (`durWidth ≠ dataWidth` is allowed) — `assignFromBits` requires equal widths. Parameterize each field.
+- **A slot's `dur` is a seated word, like its amp and phase — a plain batch count plays nothing.** Every
+  pulse-slot field sits in `data[31:16]`: `init_pulse_params` writes the table's seated codes
+  and `dio_slot` writes `dur << 16`. A length that is also used to PLACE plays is kept as a plain batch
+  count on the software side, so the write has to seat it (`set_dur(ch, slot, n << 16)`); written as-is
+  the field reads 0 and the fire plays a zero-length pulse with no error anywhere. A sequence
+  compiler's per-point `dur=` write that forgets the seat makes every length sweep rotate nothing, and
+  only an exact-population co-sim run shows it (the emitted C looks right). Gate a new slot write
+  on what the DAC or the model does, not on the generated source.
 - **`startTime` auto-advance staging is beat-order — the staging is load-bearing.** Every fire
   adds the fired slot's `dur` to that buffer's `startTime`, applied the **beat after** the fire (the fired
   `outId`/`outParam` settle a cycle later). Two facts make the staging matter: (1) back-to-back
@@ -233,12 +241,21 @@ CPU is the sole `dBus` master). Mechanics that bit:
   running sum. The rejected alternative (increment when `outParamFlow.valid`, 2 beats late, no export stage)
   lets an intervening absolute `set_start` be corrupted (`fire@N, set_start@N+1, inc@N+2` → `t+dur`). The
   extra stage is uniform across buffers ⇒ absolute pulse timing is bit-identical for all existing software.
+- **Posted beats arrive on ADJACENT cycles — a channel register that is read later than its write beat
+  needs the same staging.** The core's posted stores leave pipelined ([PostedStoreShim](PostedStoreShim.md)),
+  so any puts that queue in the store buffer — behind a RAM store's ack, say — drain one per cycle, and
+  "written earlier in the program" no longer means "a few cycles earlier on the link". `phaseOffset` is
+  added where the fired entry reaches the generator, 2 cycles after the fire beat, so read straight off
+  its register the *next* gate's `set_phase_offset` landing one beat behind a `play` would rotate the
+  pulse just fired, with no error anywhere; one export stage (`io.phaseOffset := RegNext(phaseOffset)`)
+  prevents it. When adding a posted register, decide which beat samples it and test the beat before and
+  the beat after (`PulseParamBufferSim`'s `postTight`).
 - **`ReadoutDecoder.accWidth`** is `require`-checked `≥ dataWidth + log2Up(batchSize) + maxWinLog2`, **and**
   must stay `≤ 32` to read the integral back in one TL word. The window length is the **demod pulse's
   `dur`** (16-bit field), so the bound is a *software* contract: the driver rejects a demod-table
   `dur > 2^maxWinLog2` (default 2^14) — hardware can no longer clamp it with a narrow field width.
 - **A fire pushed with less than `LEAD` to spare plays with the PREVIOUS pulse's parameters — it is
-  neither dropped nor flagged.** Measured 2026-09-14: the generator latches
+  neither dropped nor flagged.** Measured: the generator latches
   the queue head's params `lead` before start, so a late-arriving fire is played at its own `startTime`
   but with whatever params were latched last (silent after a fresh boot, the last pulse's amp/env/dur
   otherwise), and every later fire in the chain is one pulse behind. The heralded grid is the sharp
@@ -248,7 +265,7 @@ CPU is the sole `dBus` master). Mechanics that bit:
   tip it. Keep the shot path free of loads (copy params into locals before the loop, `k_batched`), and
   suspect this whenever a sweep looks "shifted by one point".
 - **Per-core `now() + period` grids are NOT aligned across cores — start a multi-core grid from a
-  barrier.** Measured 2026-09-15: cores that
+  barrier.** Measured: cores that
   release together and read `now()` after identical preambles still landed 2–23 batches apart, the
   offset growing with the program (the old `k_cz_cond` fired the two lines of a drive-form CZ 14
   batches apart; a coupler-form sweep 7–10). The put network's `barrier(id, count)` returns ONE
@@ -264,7 +281,8 @@ CPU is the sole `dBus` master). Mechanics that bit:
   have no falling edge and merge into one integral — and a fire *during* an open window extends it, since
   the generator's `dur` counter reloads).
 - **The demod carrier DOES re-tune + re-play on-core** (debunks the old readout-cal "can't be re-tuned +
-  re-played on-core" folklore, which had no root cause and forced the VNA into a host loop). One program that `set_freq(demod, code)` + re-plays per point
+  re-played on-core" folklore, which had no root cause and forced the VNA into a host loop). One program
+  that `set_freq(demod.ch, code)` + re-plays per point
   resolves the matched code (peak at 4× the DAC code) *element-for-element identically* to a host loop
   of one run per code (`software/tests/test_vna_retune.py`). **Requirement:** schedule each retuned play
   far enough ahead that the phasor-regen lead is covered — `set_freq` pushes the freq into the phasor
@@ -285,28 +303,27 @@ CPU is the sole `dBus` master). Mechanics that bit:
   frequency. Co-sim starts `refTime` at 0 and never reaches 2^31 in a short run, so it always "works"
   there — the bug is hardware-only. Amplitude/phase are immune: they're pushed on `fire`, scheduled at the
   pulse's own `startTime = now()+LEAD` (always within `LEAD` of `io.time`, hence always in-window).
-  *Fix:* schedule the freq against a near-`now()` time — `init_pulse_params` now does `set_start(ch,
-  now())` (was `0`), which is bit-exact in co-sim (both due immediately when `time ≈ 0`) and correct on
+  *Fix:* schedule the freq against a near-`now()` time — `init_pulse_params` does `set_start(ch,
+  now())`, which is bit-exact in co-sim (both due immediately when `time ≈ 0`) and correct on
   hardware, so every `init_pulse_params; set_freq` kernel (all that `riscq.cal.sequence` generates) is covered. A
   hand-written kernel that `set_freq`s *without* a preceding `init_pulse_params` must likewise anchor its
   `startTime` to `now()` (or the pulse's `t`), never 0. Deterministic repro without hardware: write
   `timeOffset ≥ 2^31` to the host control block so `io.time` lands in the upper half — the old
   `set_start(0)` schedule then fails while the `now()` schedule still tracks.
 - **`wait_until` released early across the 2^32 time wrap — a run's RAW shots collapse to ONE repeated IQ
-  value from some shot index on, on every core at once (fixed 2026-09-18).** *Symptom:* on hardware only,
+  value from some shot index on, on every core at once.** *Symptom:* on hardware only,
   intermittently (~`run_seconds / 8.6` of runs), a contiguous tail or stretch of a rerun's shots carries
   the same `real/imag` pair on all cores, starting at the same shot index everywhere and ending at a
   different index per core; the `ReadoutCalibration` hexbin shows one black dot with ghost clouds. Looks
   like a readback/DMA fault but survives `host=False`. *Cause:* `TimeMemMap.waitTimeCmp` was the unsigned
   `time + 3 < timeCmp`. On the shot where `t_ro + tail` crosses 2^32 while `time` has not, `timeCmp` is
   tiny and the halt releases at once — for up to one grid period every `wait_until` is a no-op, the CPU
-  runs the shot loop flat out, its pulse posts overflow the depth-4 `TimedQueue`s down the no-back-pressure
+  runs the shot loop flat out, its pulse posts overflow the `TimedQueue`s down the no-back-pressure
   `Flow(Put)` (dropped, never played) and `read_real/imag` return the latest-value sink's last real shot every
   iteration. When `time` wraps too the compare works again, the CPU waits out the lead it built up, and
   the run finishes normally. *Fix:* the halt is now the signed distance `(timeCmp − (time + 3)).asSInt > 0`
   (`ControlMemMaps.scala`), wrap-safe within ±2^31 like the `TimedQueue` test above; `ControlMapFiberSim`
-  holds a read across the wrap. Detector for old bundles: `np.unique(iq, axis=0, return_counts=True)` on a
-  RAW capture — a max count in the hundreds is this.
+  holds a read across the wrap.
 - *(Historical — the armed decoder, removed by the carrier-triggered rewrite.)* The old software-armed
   window had a startTime-before-`dur` ordering contract whose violation latched a stale previous-shot
   window that silently survived resets (`decStartTime` lived in `dspCd`); a matched readout then collapsed
@@ -335,7 +352,7 @@ CPU is the sole `dBus` master). Mechanics that bit:
   fixed: the armed decoder's never-reset `decStartTime` + arm-ordering (removed by the carrier-triggered
   rewrite — the first `res` read now HALTS until the first window's integral settles, sink `init False`),
   the un-drained timed-queue drive-drop (free-running `refTime`, above), and stale amp/phase in a fresh
-  SoC's first window batches (the `LEAD = 96` contract, `map.py`). A run's first window is bit-identical
+  SoC's first window batches (the `LEAD` contract, `map.py`). A run's first window is bit-identical
   to later ones, so the row is gone; first-read hygiene is a *timing* contract (`LEAD` / `wait_until(t + RQ_RO_LEAD)`),
   not a discarded measurement.
 - *(Co-sim infra corollary.)* `riscq.sim.rtl.ensure_rtl` caches the generated `PulseTableSoc.v` on the
@@ -600,7 +617,7 @@ because its phantom run cannot reach a converter.
 **The rule:** the host result buffer ([HostWindow](HostWindow.md)) is read from **python, after
 `poll_done`** — never from a program or from C straight after the status read.
 **Why:** every stage of the window path is posted. A core sees a window store retire in one cycle;
-the completion signal (the `done` register in the host control block; `__rq_status` in URAM before it) is
+the completion signal (the `done` register in the host control block) is
 written by the program *after* its last result store was accepted, but that store may still be
 sitting in a CC FIFO or on the AXI channel.
 There is deliberately no drain/idle bit — the last write lands within microseconds (worst case a few
@@ -673,8 +690,8 @@ and drops the rest.
 (II = 2) — and a push into a **full** queue is silently dropped (posted semantics, no back-pressure
 reaches the core).
 **Fix:** the shortest hold of an entry followed by another is **2 batches** (assert it in software), and
-pace a train to at most `queueDepth` entries scheduled ahead (the core's `queue_depth`, 4 by default) —
-the `riscq.cal.base.TRAIN_AHEAD` idiom. Both limits are shared with the pulse channels, and both are exercised by `TimedDioSim`.
+pace a train to at most `queueDepth` entries scheduled ahead (the core's `queue_depth`: 32 in every
+build config, 4 when a config omits it) — rule R4 of `riscq.cal.sequence`. Both limits are shared with the pulse channels, and both are exercised by `TimedDioSim`.
 
 ## 10. The put network (cross-core puts, [PutHub](PutHub.md))
 
@@ -745,3 +762,65 @@ When branches are mutually exclusive, fold them into ONE enable-gated port: defa
 `mem.write(addr, data, enable = en)` outside the `when` tree — bit-exact (last assignment wins,
 same as SpinalHDL's port ordering), and the RAM infers cleanly. Same-cycle read semantics
 unchanged (`readAsync` write-first note still applies).
+
+## 12. Launch throughput (posted stores and the in-stream wait)
+
+### 12.1 A lead scan needs two pulses in alternation
+
+**Symptom:** scanning a play's lead downward, the DAC window stays bit-exact far below the lead the
+stage counts require (a held play "worked" at 40 where the hardware needs 45).
+**Cause:** a parameter that lands late leaves the *previous* fire's value in the generator. If every
+trial plays the same pulse, the stale amplitude and phase equal the new ones and the window still
+matches; only the envelope address and the duration, with their short leads, can fail.
+**Fix:** alternate two pulses that differ in amplitude and phase from trial to trial. The threshold is
+then sharp and at the phase lead.
+
+### 12.2 A sync-read `StreamFifo` does not show a store at its output on the next cycle
+
+**Symptom:** with non-halting stores (`RiscqParam.storeNoRsp`) `rv32ui-p-{sb,sh,sw}` fail under RVLS on
+the fabric: a load of the word just stored returns the old value.
+**Cause:** a `PostedStoreShim` that holds a read only while its store buffer's `pop.valid` is high or
+stores are in flight misses one store: a store pushed at cycle `c` reaches `pop.valid` at `c+2`, so at
+`c+1` it is in neither set. The blocking LSU never presented a read at `c+1`; an LSU that finishes a store on `cmd.fire` does.
+**Fix:** count the stores owed from accept to ack (`owed`), with a registered zero flag, and gate the
+read on that. Any buffer in front of a bus needs the same care once its master can issue back to back.
+
+### 12.3 In the SoC core recipe a dependent ALU instruction costs two cycles
+
+**Symptom:** a branch-free rewrite of a decision (`play(ch, 1 - (r == w), t)`) is as slow as the
+mispredict it was meant to avoid — 84 batches against 85, with 76 for the predicted branch.
+**Cause:** the SoC builds the core with `aluNoFastForward`, which interlocks every use of the
+previous instruction's result. A compare, a subtract, a shift and an add are eight cycles, not four.
+**Fix:** on a latency path count dependent pairs, not instructions. The two-operation form
+(`play(ch, r, t)`: a shift and an add) costs 78.
+
+### 12.4 What an in-stream hold orders, and what it does not
+
+`hold_puts_until(t)` holds the *puts* behind it in the `PutBridge`. A halting read, a RAM store and a
+host-window store wait for every earlier store's ack, so they wait out the hold too. A control-block
+store (`timeCmp`) does not: it shares the puts' store window and reaches its register while they are
+held. `done` is safe only because `start.S` stores the status word to RAM first. A new control-block
+register whose write must follow the puts needs a RAM store or a halting read in front of it.
+
+### 12.5 A pipe stage in front of a data-bus slave costs its store bursts a third
+
+With non-halting stores the CPU issues one store per cycle and the shim keeps at most
+`storeBufDepth = 4` in flight. The put window and the control block sit on the decoder directly and
+ack 3 cycles after a store is issued, so the bound is never reached and a burst of puts runs at one a
+cycle. With a `setUpConnection(a = StreamPipe.FULL, d = StreamPipe.FULL)` in front of each, the ack
+returns after 5, the bound fills and a long burst runs at four stores per 6 cycles (1.5 each), and a
+control-block read takes 6 cycles instead of 4. Nothing fails; only a cycle probe shows it. The host
+window still has that stage. The other way round: if the data-bus decode ever loses 500 MHz, those
+two stages are the first thing to put back.
+
+### 12.6 The fetch depth must cover the RAM's read, or straight-line code loses a sixth
+
+**Symptom:** a burst of back-to-back stores, or any straight-line run, takes 6 cycles per 5
+instructions; the bus is idle in the sixth. Nothing fails.
+**Cause:** `FetchPlugin` delivers an instruction per cycle only while `fetchLatency` is at least the
+fetch round trip, which in `RiscvSoc` is the RAM's read latency plus the core-side pipe stage each
+way: 5 with the UltraRAM (read 3), 4 with the block RAM (read 2).
+**Fix:** `fetchLatency = memReadLatency + 2` in the parent's core configuration (`PulseTableSoc`
+sets 5). Whoever changes the RAM's pipeline, or a pipe stage on the fetch arc, re-derives it.
+**How it was seen:** a per-cycle print of the LSU's `dBus` and the fetch `iBus` (both `simPublic`)
+in a CPU-in-the-loop sim — the cycles where the LSU presents no command are the fetch's.

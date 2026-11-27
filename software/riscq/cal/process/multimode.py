@@ -45,7 +45,7 @@ def autocal_multimode(cfg, q, drv, expts_to_run=None, snapshot_dir=None, verbose
                                       derive_hpi=True, **kw("amplitude_rabi_ef")))
     go("ramsey_ef", Frequency(cfg, q, gate="EF/X90", prep=("x",), unprep=("x",), readout="mapback",
                               **kw("ramsey_ef")))
-    go("t1_ef", T1(cfg, q, gate="X", prep=("EF/x",), unprep=("x",), readout="mapback", **kw("t1_ef")))
+    go("t1_ef", T1(cfg, q, gate="EF/X", unprep=("x",), readout="mapback", **kw("t1_ef")))
 
     for mode in run["man_modes"]:
         g = f"mode/{mode}/pi"

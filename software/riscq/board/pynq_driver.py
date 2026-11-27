@@ -32,6 +32,7 @@ BOARD_DEFAULTS = {
     # in [measured, measured + 31] — xrfdc only ADDS delay, at most 31 steps (QubiC's 260/60 miss
     # that window on both sides). 240/72 leave headroom both ways.
     "mts": {"daclatency": 240, "adclatency": 72},
+    "rfb": {},                                      # RF-board settings applied after load (rfboard.py)
 }
 
 _refclks_done = False    # LMK/LMX setup runs once per server process, not per load
@@ -62,7 +63,7 @@ class PynqDriver:
             self.refclks(cfg["lmk_freq"], cfg["lmx_freq"])
             _refclks_done = True
         log.info(f"loading overlay: {xsa}")
-        self.overlay = pynq.Overlay(str(xsa), download=download)
+        self.overlay = pynq.Overlay(_overlay_file(xsa), download=download, ignore_version=True)
         self.rfdc = self.overlay.rf_data_converter
         self.mmio = pynq.MMIO(AXI_BASE, AXI_SIZE)
 
@@ -87,6 +88,14 @@ class PynqDriver:
         for tileblock, uA in cfg["dac_current"].items():
             tile, block = (int(x) for x in tileblock.split(","))
             self.dacvop(tile, block, uA)
+
+        # ── the QICK RF board, on RISCQ_RFB=1 builds (riscq/board/rfboard.py) ──
+        self.rfb = None
+        if "rfb_gpio" in self.overlay.ip_dict:
+            from riscq.board.rfboard import RFBoard
+            self.rfb = RFBoard(pynq.MMIO(self.overlay.ip_dict["rfb_gpio"]["phys_addr"], 0x1000))
+            log.info(f"rf board: {self.rfb.info()}")
+            self.rfb.apply(cfg.get("rfb") or {})
 
         # ── host-window result buffer ──
         # One contiguous CMA buffer, 16 MB per core, allocated ONCE for the session: the PL writes
@@ -207,6 +216,25 @@ class PynqDriver:
     def dacvop(self, tile: int, block: int, uA: int) -> None:
         log.info(f"dac vop: tile {tile} block {block} -> {uA} uA")
         self.rfdc.dac_tiles[tile].blocks[block].SetDACVOP(uA)
+
+
+def _overlay_file(xsa: str) -> str:
+    """PYNQ < 3 cannot open an .xsa: unpack its .bit + .hwh next to it as top.bit / top.hwh
+    (once) and hand Overlay the .bit. PYNQ 3 takes the .xsa itself."""
+    if int(pynq.__version__.split(".")[0]) >= 3 or not str(xsa).endswith(".xsa"):
+        return str(xsa)
+    import zipfile
+    bit = Path(xsa).with_name("top.bit")
+    if not bit.exists() or bit.stat().st_mtime < Path(xsa).stat().st_mtime:
+        with zipfile.ZipFile(xsa) as z:
+            # sysdef.xml names the files: the block design's own handoff is the DEFAULT_BD one
+            # (a SmartConnect ships its SCOPED_BD .hwh beside it)
+            manifest = z.read("sysdef.xml").decode()
+            hwh = re.search(r'Type="HW_HANDOFF" Name="([^"]+)"[^>]*BD_TYPE="DEFAULT_BD"', manifest).group(1)
+            bitname = re.search(r'Type="BIT" Name="([^"]+)"', manifest).group(1)
+            bit.write_bytes(z.read(bitname))
+            bit.with_suffix(".hwh").write_bytes(z.read(hwh))
+    return str(bit)
 
 
 def _check_cma(nbytes: int) -> None:

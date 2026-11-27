@@ -40,9 +40,11 @@ releases on the first count. Two ids in flight never mix; the same id re-entered
 round-robin arbiter over them), and every re-put leaves in consumption order on the one broadcast. So a
 core that has seen a release has already seen every board bit that was published before that member's
 arrival — which is why a `remote(g, slot)` read right after `barrier()` needs no
-sequence number. A beat into a full per-source queue (depth 8) is dropped: posted semantics, and a core
-cannot issue puts faster than one per few cycles against a worst-case round-robin wait of `cores + 1`
-cycles (the lane is one more source).
+sequence number. A beat into a full per-source queue (depth 8) is dropped: posted semantics. A core issues
+puts at one per two cycles at most (its own store rate, since the
+[PostedStoreShim](PostedStoreShim.md) pipelines them) against a worst-case round-robin wait of
+`cores + 1` cycles (the lane is one more source), so the queue covers the handful of system puts a program issues
+between two halting reads, not a long unbroken run of them from every core at once.
 
 ## Several boards (the lane)
 
@@ -72,7 +74,7 @@ local replica of `syncTime`), `out: Flow(HubBeat)`, `countMismatch: Bool`. `rele
 stays 0 because software adds `LEAD` to the returned `t0` before scheduling, and `LEAD`'s margin covers
 the delivery.
 
-Node ids on one board: `localNodes = 16` (the core's own channels), then `groupNodes = 4`,
+Node ids on one board: `localNodes = 16` (the core's own channels and its bridge's wait node), then `groupNodes = 4`,
 `barrierIds = 16`, then one inbox node per core. All from `SocSpecMap`; the python twin is
 `riscq.map.SocMap` (`GROUP_NODE0` / `BARRIER_NODE0` / `INBOX_NODE0`), which `riscq_map.h` emits for the
 firmware ops `publish` / `barrier` / `remote` / `signal` / `wait_signal` (`software/fw/riscq.h`).
@@ -85,8 +87,8 @@ from a publish to every core's board. The stages are what closes the hub at 500 
 per-source queue feeds the arbiter through a register, then the arbiter mux, the node decode, the
 pre-read of the addressed barrier state and its read-modify-write each get a cycle; a barrier beat
 directly behind one for the same id waits one cycle for that write. The floorplanned 14q build with the
-hub closes `dspClk` at **−0.111 ns** (`vivado-scripts/riscvsoc`, `build/14q-putnet-r3e`), better than the
-−0.156 ns of the build without it; the single-cycle hub v0 had closed at −2.331 ns.
+hub closes `dspClk` at **−0.111 ns** (`vivado-scripts/riscvsoc`), better than the −0.156 ns of the
+build without it; a single-cycle hub closes at −2.331 ns.
 `XcoreCpuSim` measures the whole publish → barrier → schedule of two cores at ~46 cycles after reset
 release. Every stage is a plain register; nothing is timing-critical, and the hub sits in the floating
 region between the core column and the datapath (it must not enter the per-core pblocks).

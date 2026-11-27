@@ -60,6 +60,24 @@ connect_bd_intf_net [get_bd_intf_pins zynq_ps/M_AXI_HPM0_LPD]    [get_bd_intf_pi
 connect_bd_net      [get_bd_pins zynq_ps/pl_clk0]                [get_bd_pins $AXI_CONNECT/aclk]
 connect_bd_net      [get_bd_pins $CLKIFC/hostClk]                [get_bd_pins $AXI_CONNECT/aclk1]
 
+# ---- QICK RF-board control lines (RISCQ_RFB=1 builds): one dual-channel AXI GPIO on the PS clock,
+# 13 outputs (the DB_1V8_* SPI / latch / board-select lines, placed by constraints-rfb.xdc) + 1 input
+# (SDO). The board driver bit-bangs the attenuator, filter and expander protocols over it
+# (riscq/board/rfboard.py); default output 0x1E0 = the four filter-bus selects idle high. ----
+if {[info exists ::env(RISCQ_RFB)] && $::env(RISCQ_RFB) eq "1"} {
+  set RFB [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_gpio:2.0 rfb_gpio]
+  set_property -dict [list CONFIG.C_GPIO_WIDTH {13} CONFIG.C_ALL_OUTPUTS {1} CONFIG.C_DOUT_DEFAULT {0x000001E0} \
+                           CONFIG.C_IS_DUAL {1} CONFIG.C_GPIO2_WIDTH {1} CONFIG.C_ALL_INPUTS_2 {1}] $RFB
+  set_property CONFIG.NUM_MI 3 $AXI_CONNECT
+  connect_bd_intf_net [get_bd_intf_pins $AXI_CONNECT/M02_AXI] [get_bd_intf_pins $RFB/S_AXI]
+  connect_bd_net [get_bd_pins zynq_ps/pl_clk0]    [get_bd_pins $RFB/s_axi_aclk]
+  connect_bd_net [get_bd_pins zynq_ps/pl_resetn0] [get_bd_pins $RFB/s_axi_aresetn]
+  create_bd_port -dir O -from 12 -to 0 rfb_o
+  create_bd_port -dir I -from 0 -to 0 rfb_i
+  connect_bd_net [get_bd_ports rfb_o] [get_bd_pins $RFB/gpio_io_o]
+  connect_bd_net [get_bd_ports rfb_i] [get_bd_pins $RFB/gpio2_io_i]
+}
+
 assign_bd_address -offset 0x80000000 -range 0x10000000 \
   -target_address_space [get_bd_addr_spaces zynq_ps/Data] [get_bd_addr_segs $TOP/S_AXIS/reg0] -force
 assign_bd_address

@@ -216,6 +216,9 @@ object SocSpecMap {
    *  is a system-wide unit the parent routes to the hub. */
   val nodeBits   = 12           // {board 4, unit 8}
   val localNodes = 16           // node ids reserved for the core's own channels
+  /** The last local node is the bridge's own: a store there is an in-stream wait marker
+   *  (`PutBridge`), so a core has at most `waitNode` channels. */
+  val waitNode   = localNodes - 1
   val putAddrWidth = 16 + nodeBits
   /** System node ids past the local ones (one board): `groupNodes` shared
    *  words, `barrierIds` counted barriers, then one inbox node per core (unicast). */
@@ -230,7 +233,7 @@ object SocSpecMap {
   def inboxNode(core: Int): Int = inboxNode(0, core)
   /** The core's put-window width (the PutBridge's putAddrWidth), checked against its channel count. */
   def putAddrWidth(core: CoreSpec): Int = {
-    require(core.channels.length <= localNodes, s"core '${core.name}': more than $localNodes channels")
+    require(core.channels.length <= waitNode, s"core '${core.name}': more than $waitNode channels")
     putAddrWidth
   }
 }

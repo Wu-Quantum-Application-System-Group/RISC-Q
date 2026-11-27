@@ -153,6 +153,24 @@ class BoardServer:
     def dac_nyquist_zone(self, tile, block, n):
         self._driver().dac_nyquist_zone(int(tile), int(block), int(n))
 
+    def _rfb(self):
+        rfb = getattr(self._driver(), "rfb", None)
+        if rfb is None:
+            raise RuntimeError("no RF board: the loaded bundle is not an RISCQ_RFB=1 build")
+        return rfb
+
+    @_locked
+    def rfb_info(self):
+        return self._rfb().info()
+
+    @_locked
+    def rfb_set_dac(self, dac, att1, att2, filter=None):
+        self._rfb().set_dac(int(dac), float(att1), float(att2), filter)
+
+    @_locked
+    def rfb_set_adc(self, adc, att, filter=None):
+        self._rfb().set_adc(int(adc), float(att), filter)
+
     @_locked
     def dacvop(self, tile, block, uA):
         self._driver().dacvop(int(tile), int(block), int(uA))

@@ -13,7 +13,9 @@ import riscq.soc.rf.{PulseParamBuffer, PulseParamBufferParams}
  * pulse table entry + the shared `freq` + the per-buffer `startTime`, then "fire" it by writing
  * `outId` — feed its output `Flow`s into a real [[PulseGenerator]], and check the generated pulse
  * bit-exact vs the **existing [[PulseGenerator]] golden** (the composed per-block model, reused from
- * `PulseGeneratorSim`).
+ * `PulseGeneratorSim`). One of the two pulses is fired the two-store way (`startTime`, then `fire`),
+ * the other with the one-store `playAt` word; the register cases after them check which start time
+ * each fired entry is handed to the generator with.
  *
  * This proves the posted-link register file is value-preserving: the RF register map (offsets /
  * `bitOffset=16` field packing / fire semantics) decoded off a one-way `Put` stream, with
@@ -127,6 +129,8 @@ object PulseParamBufferSim extends App {
   SimConfig.compile {
     val dut = Dut()
     dut.buf.startTime.simPublic()   // observe the RAW startTime register (io.startTime is now delayed)
+    dut.buf.io.dur.simPublic()      // a fired entry on its way to the generator ...
+    dut.buf.io.startTime.simPublic() // ... and the start time it is queued against
     dut
   }.doSim("pulseParamBuffer", seed = 42) { dut =>
     val cd = dut.clockDomain
@@ -146,19 +150,39 @@ object PulseParamBufferSim extends App {
       dut.cmd.valid #= false
       cd.waitSampling(2)
     }
+    // tight variant: drive cmd.valid on ADJACENT cycles — the core's posted stores leave back to back,
+    // so a burst of puts reaches the buffer as beats on consecutive cycles.
+    def postTight(beats: Seq[(Int, Int)]): Unit = {
+      for ((addr, data) <- beats) {
+        dut.cmd.valid #= true
+        dut.cmd.payload.address #= addr
+        dut.cmd.payload.data #= data & 0xFFFFFFFFL
+        cd.waitSampling()
+      }
+      dut.cmd.valid #= false
+      cd.waitSampling(3)   // let the last fire's beat-after increment settle onto the register
+    }
     val startTimeAddr = 0x4100
-    def writePulse(p: Pulse): Unit = {
-      post(startTimeAddr, p.startTime)         // per-buffer startTime
+    def playAt(idx: Int): Int = 0x8000 + 4 * idx
+    // `play` fires with the one-store playAt word. The freq is queued against the startTime in the
+    // register when it is written, so the play variant first seats one a little early: the pulse
+    // then sits at p.startTime only if the play beat itself carried the start time.
+    def writePulse(p: Pulse, play: Boolean): Unit = {
+      post(startTimeAddr, if (play) p.startTime - 20 else p.startTime)   // per-buffer startTime
       post(0x4, w16(p.freq))                   // shared freq @4
       val base = (p.idx + 1) * 0x10
-      post(base + 0,  w16(p.phase))            // table[idx].phase
-      post(base + 4,  w16(p.amp))              // table[idx].amp
-      post(base + 8,  w16(BigInt(p.base)))     // table[idx].env (base address)
-      post(base + 12, w16(BigInt(p.dur)))      // table[idx].dur
-      post(0x0, p.idx)                         // fire: write outId
+      val entry = Seq(
+        (base + 0,  w16(p.phase)),             // table[idx].phase
+        (base + 4,  w16(p.amp)),               // table[idx].amp
+        (base + 8,  w16(BigInt(p.base))),      // table[idx].env (base address)
+        (base + 12, w16(BigInt(p.dur))))       // table[idx].dur
+      // the played pulse also takes its four fields and its play on five adjacent beats (each field
+      // write is a read-modify-write of the entry the beat before it just wrote)
+      if (play) postTight(entry :+ ((playAt(p.idx), p.startTime)))   // ..., then one store: start time + fire
+      else { entry.foreach { case (a, d) => post(a, d) }; post(0x0, p.idx) }   // fire: write outId
     }
-    writePulse(pA)
-    writePulse(pB)
+    writePulse(pA, play = false)
+    writePulse(pB, play = true)
 
     // memory-mapped dcOffset: a posted write to 0x8 (16-bit field at bit 16) lands in the buffer's
     // dcOffset register, read back on io.dcOffset. The real-lane bias itself is applied downstream in
@@ -214,42 +238,83 @@ object PulseParamBufferSim extends App {
     // ── startTime auto-advance on fire (checked on the RAW startTime register) ──
     // The table still holds pA (idx0, dur=pA.dur) and pB (idx1, dur=pB.dur) from writePulse above.
     def readStart(): BigInt = dut.buf.startTime.toBigInt
-    // tight variant: drive cmd.valid on ADJACENT cycles — post() leaves a 2-cycle gap, too wide for
-    // the back-to-back fire cases (adjacent play() calls really do put beats on consecutive cycles).
-    def postTight(beats: Seq[(Int, Int)]): Unit = {
-      for ((addr, data) <- beats) {
-        dut.cmd.valid #= true
-        dut.cmd.payload.address #= addr
-        dut.cmd.payload.data #= data & 0xFFFFFFFFL
-        cd.waitSampling()
-      }
-      dut.cmd.valid #= false
-      cd.waitSampling(3)   // let the last fire's beat-after increment settle onto the register
-    }
 
     // 1) set_start(t) + fire(idx): the register advances by exactly the fired entry's dur.
     val t1 = 1000
     post(startTimeAddr, t1)
     post(0x0, pA.idx)
     cd.waitSampling(2)
-    assert(readStart() == t1 + pA.dur, s"[B0 advance] startTime ${readStart()} != ${t1 + pA.dur}")
+    assert(readStart() == t1 + pA.dur, s"[auto-advance] startTime ${readStart()} != ${t1 + pA.dur}")
 
     // 2) two fires on ADJACENT beats accumulate dur_a + dur_b (running sum).
     val t2 = 2000
     post(startTimeAddr, t2)
     postTight(Seq((0x0, pA.idx), (0x0, pB.idx)))
     assert(readStart() == t2 + pA.dur + pB.dur,
-      s"[B0 accumulate] startTime ${readStart()} != ${t2 + pA.dur + pB.dur}")
+      s"[auto-advance accumulate] startTime ${readStart()} != ${t2 + pA.dur + pB.dur}")
 
     // 3) an explicit startTime write on the beat right after a fire WINS (beat-order priority): the
     //    fire's would-be increment (t3 + dur_a) is discarded in favour of the written value.
     val t3 = 3000; val t3b = 7777
     post(startTimeAddr, t3)
     postTight(Seq((0x0, pA.idx), (startTimeAddr, t3b)))
-    assert(readStart() == t3b, s"[B0 priority] startTime ${readStart()} != $t3b (explicit write must win)")
+    assert(readStart() == t3b, s"[auto-advance priority] startTime ${readStart()} != $t3b (explicit write must win)")
 
-    println(s"[PulseParamBufferSim] PASS  pulseNum=$pulseNum N=$N w=$w useMem=$useMem: 2 posted-Put-driven pulses bit-exact " +
-      s"vs the PulseGenerator golden; valid window exactly [startTime+$offA, +dur); uniform bulk latency $offA.")
+    // ── the one-store play: each fired entry must reach the
+    //    generator together with the start time of ITS OWN beat. `fires` logs (start time, dur) on
+    //    every beat an entry is handed over. ──
+    val fires   = scala.collection.mutable.ArrayBuffer[(BigInt, BigInt)]()
+    val offsets = scala.collection.mutable.ArrayBuffer[BigInt]()   // the virtual-Z offset on the same beats
+    cd.onSamplings {
+      if (dut.buf.io.dur.valid.toBoolean) {
+        fires += ((dut.buf.io.startTime.toBigInt, dut.buf.io.dur.payload.toBigInt))
+        offsets += dut.phaseOffset.toBigInt
+      }
+    }
+    def expectFires(what: String, exp: (Int, Int)*): Unit = {
+      val got = fires.toList; fires.clear()
+      assert(got == exp.map { case (t, d) => (BigInt(t), BigInt(d)) }, s"[$what] fired $got, expected $exp")
+    }
+
+    // 4) a lone play fires its entry at the written time and advances by its dur.
+    val t4 = 4000
+    post(playAt(pA.idx), t4)
+    cd.waitSampling(2)
+    expectFires("play", (t4, pA.dur))
+    assert(readStart() == t4 + pA.dur, s"[play advance] startTime ${readStart()} != ${t4 + pA.dur}")
+
+    // 5) two plays on ADJACENT beats: each keeps its own start time (the second is not the first's
+    //    running sum), and the register ends at the second's end.
+    val t5 = 5000; val t5b = 5500
+    postTight(Seq((playAt(pA.idx), t5), (playAt(pB.idx), t5b)))
+    expectFires("play, play", (t5, pA.dur), (t5b, pB.dur))
+    assert(readStart() == t5b + pB.dur, s"[play, play] startTime ${readStart()} != ${t5b + pB.dur}")
+
+    // 6) a play then a bare fire on the next beat: the fire continues the train back to back.
+    val t6 = 6000
+    postTight(Seq((playAt(pA.idx), t6), (0x0, pB.idx)))
+    expectFires("play, fire", (t6, pA.dur), (t6 + pA.dur, pB.dur))
+    assert(readStart() == t6 + pA.dur + pB.dur, s"[play, fire] startTime ${readStart()} != ${t6 + pA.dur + pB.dur}")
+
+    // 7) a fire then a play on the next beat: the play's start time wins over the fire's advance.
+    val t7 = 7000; val t7b = 7700
+    post(startTimeAddr, t7)
+    postTight(Seq((0x0, pA.idx), (playAt(pB.idx), t7b)))
+    expectFires("fire, play", (t7, pA.dur), (t7b, pB.dur))
+    assert(readStart() == t7b + pB.dur, s"[fire, play] startTime ${readStart()} != ${t7b + pB.dur}")
+
+    // 8) the virtual-Z offset a pulse takes is the one written BEFORE its fire, at any beat spacing:
+    //    offset, fire, offset, fire on four adjacent beats — the first pulse must not pick up the
+    //    second pulse's offset, written one beat after its own fire.
+    val zA = 1111; val zB = -2222
+    offsets.clear()
+    postTight(Seq((0xC, w16(BigInt(zA))), (0x0, pA.idx), (0xC, w16(BigInt(zB))), (0x0, pB.idx)))
+    assert(offsets.toList == List(BigInt(zA), BigInt(zB)),
+      s"[phaseOffset at fire] pulses took offsets ${offsets.toList}, expected List($zA, $zB)")
+    fires.clear()
+
+    println(s"[PulseParamBufferSim] PASS  pulseNum=$pulseNum N=$N w=$w useMem=$useMem: 2 posted-Put-driven pulses (one fired, " +
+      s"one played) bit-exact vs the PulseGenerator golden; valid window exactly [startTime+$offA, +dur); uniform bulk latency $offA.")
     simSuccess()
   }
 
@@ -292,8 +357,13 @@ object PulseParamBufferSim extends App {
     post(0x0, 0)                          // fire idx 0
     cd.waitSampling(2)
     assert(dut.buf.startTime.toBigInt == t + dur0,
-      s"[B0 pulseNum=1] startTime ${dut.buf.startTime.toBigInt} != ${t + dur0}")
-    println(s"[PulseParamBufferSim] PASS  pulseNum=1: set_start($t)+fire(0) advances startTime to ${t + dur0} (= t + dur).")
+      s"[auto-advance pulseNum=1] startTime ${dut.buf.startTime.toBigInt} != ${t + dur0}")
+    val tp = 900
+    post(0x8000, tp)                      // play idx 0: the one-store form
+    cd.waitSampling(2)
+    assert(dut.buf.startTime.toBigInt == tp + dur0,
+      s"[play pulseNum=1] startTime ${dut.buf.startTime.toBigInt} != ${tp + dur0}")
+    println(s"[PulseParamBufferSim] PASS  pulseNum=1: set_start($t)+fire(0) and play(0, $tp) each advance startTime by dur.")
     simSuccess()
   }
 }

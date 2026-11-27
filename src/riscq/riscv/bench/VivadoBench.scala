@@ -42,7 +42,7 @@ object VivadoBench {
    *     (The structural levers and the jumpAt / fetch MAX_FANOUT=16 caps are baked in — no longer
    *     toggle-able.)
    *   - `RISCQ_FETCH_LATENCY` / `RISCQ_FETCH_PC_WIDTH` — the SoC fetch geometry
-   *     (`PulseTableSoc` runs `fetchLatency=4, fetchPcWidth=14`; the core default is 1/full).
+   *     (`PulseTableSoc` runs `fetchLatency=5, fetchPcWidth=14`; the core default is 1/full).
    * Shared with [[VivadoRouteBench]], [[VivadoABCheck]] and [[ControlSetBench]] — so any of them
    * can bench the exact SoC core config from the environment alone.
    */

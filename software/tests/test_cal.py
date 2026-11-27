@@ -33,10 +33,11 @@ from riscq import run as rq
 from riscq.cal import Amplitude, Classifier, Config, Frequency, ReadoutCalibration, calibration_x6y3
 from riscq.cal import fits
 from riscq.cal.analysis.estimators import rabi_amplitude
-from riscq.cal.base import (GATE_CH, GATE_ENV, SEP, batch_timeout, batches, demod_table, gate_pulse,
-                            gate_sigma, herald_offset, readout_tables, socmap)
+from riscq.cal.base import (GATE_CH, GATE_ENV, POST_MARGIN, PUSH, SEP, batch_timeout, batches,
+                            demod_table, gate_pulse, gate_sigma, herald_offset, readout_tables,
+                            socmap)
 from riscq.cal.gates import resolve
-from riscq.lang import Array, ParamTable, compile_kernel, kernel
+from riscq.lang import Array, ParamTable, compile_kernel, comptime, export, kernel
 from riscq.map import LEAD, READOUT_LEAD, SocMap, SocParams
 from riscq.pulses import Pulse, envelopes, units
 from tests.probe import Probe, rabi_for
@@ -324,59 +325,60 @@ def _gate_table(cfg, q, m, names=("x90", "x")) -> ParamTable:
 
 
 @kernel
-def k_probe_x90(gate: ParamTable, out: Array):
+def k_probe_x90(gate: comptime[ParamTable], out: export[Array]):
     """One X90 from |0>."""
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     t = now() + LEAD  # noqa: F821
-    play(gate, gate["x90"], t)  # noqa: F821
+    play(gate.ch, gate["x90"], t)  # noqa: F821
     wait_until(t + gate["x90"].dur + SEP)  # noqa: F821   the pulse has left the DAC
     out[0] = 0
 
 
 @kernel
-def k_probe_x90_x_x90(gate: ParamTable, out: Array):
+def k_probe_x90_x_x90(gate: comptime[ParamTable], out: export[Array]):
     """qcal's Phase(gate='X') circuit — X90 · X · X90, contiguous (k_phase's X90_X_X90 branch,
     without the swept frame: the axes here are the pulses' own, from the Config)."""
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     d = gate["x90"].dur  # noqa: F821
     xd = gate["x"].dur  # noqa: F821
     t = now() + LEAD  # noqa: F821
-    play(gate, gate["x90"], t)  # noqa: F821
-    play(gate, gate["x"], t + d)  # noqa: F821
-    play(gate, gate["x90"], t + d + xd)  # noqa: F821
+    play(gate.ch, gate["x90"], t)  # noqa: F821
+    play(gate.ch, gate["x"], t + d)  # noqa: F821
+    play(gate.ch, gate["x90"], t + d + xd)  # noqa: F821
     wait_until(t + 2 * d + xd + SEP)  # noqa: F821
     out[0] = 0
 
 
 @kernel
-def k_probe_prep(gate: ParamTable, out: Array, pg: int):
+def k_probe_prep(gate: comptime[ParamTable], out: export[Array], pg: export[int]):
     """qcal's two |1> preps (base.prep): X90 · X90 — one play + one bare fire, the startTime
     auto-advance making the train contiguous — or the Config's OWN X pulse.
 
     `pg` is a RUNTIME scalar here so one resident image serves both preps; the production kernels
     fold it at compile time, which is a compiler property and is gated host-pure."""
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     t = now() + LEAD  # noqa: F821
     if pg == X90:
-        play(gate, gate["x90"], t)  # noqa: F821
-        fire(gate, gate["x90"])  # noqa: F821
+        play(gate.ch, gate["x90"], t)  # noqa: F821
+        fire(gate.ch, gate["x90"])  # noqa: F821
     else:
-        play(gate, gate["x"], t)  # noqa: F821
+        play(gate.ch, gate["x"], t)  # noqa: F821
     wait_until(t + 2 * gate["x90"].dur + gate["x"].dur + SEP)  # noqa: F821  covers either branch
     out[0] = 0
 
 
 @kernel
-def k_probe_ramsey(gate: ParamTable, out: Array, wait: int, maxw: int):
+def k_probe_ramsey(gate: comptime[ParamTable], out: export[Array], wait: export[int],
+                   maxw: export[int]):
     """Two X90s `wait` batches apart, start to start — the Ramsey pair, no readout."""
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     t = now() + LEAD  # noqa: F821
-    play(gate, gate["x90"], t)  # noqa: F821
-    play(gate, gate["x90"], t + wait)  # noqa: F821
+    play(gate.ch, gate["x90"], t)  # noqa: F821
+    play(gate.ch, gate["x90"], t + wait)  # noqa: F821
     wait_until(t + maxw + gate["x90"].dur + SEP)  # noqa: F821
     out[0] = 0
 
@@ -578,18 +580,19 @@ def test_frequency_recovers_detuning(cosim, d0_code):
 # ── L1: the readout TIMING knobs and the heralded grid, on the converters ──
 
 @kernel
-def k_ro_delay(ro: ParamTable, demod: ParamTable, out: Array, code: int, pre: int, ddly: int):
+def k_ro_delay(ro: comptime[ParamTable], demod: comptime[ParamTable], out: export[Array],
+               code: export[int], pre: export[int], ddly: export[int]):
     """One readout drive, started `pre` batches early, and one demod window opening `ddly` after the
     reference time — the `demod/delay` knob's own arithmetic. Every counts kernel does exactly this
     (`play(demod, ..., t_ro + ddly)`); the delay is not a table field, which is why sweeping it needs
     a per-run param instead of a write_slot."""
     init_pulse_params(demod.pulses)  # noqa: F821
-    set_freq(demod, code)  # noqa: F821
+    set_freq(demod.ch, code)  # noqa: F821
     init_pulse_params(ro.pulses)  # noqa: F821
-    set_freq(ro, ro.freq)  # noqa: F821
+    set_freq(ro.ch, ro.freq)  # noqa: F821
     t = now() + LEAD + pre  # noqa: F821
-    play(ro, ro["meas"], t - pre)  # noqa: F821
-    play(demod, demod["sq"], t + ddly)  # noqa: F821
+    play(ro.ch, ro["meas"], t - pre)  # noqa: F821
+    play(demod.ch, demod["sq"], t + ddly)  # noqa: F821
     wait_until(t + ddly + READOUT_LEAD)  # noqa: F821
     read_res()  # noqa: F821                                 (HALTS until the window has settled)
     out[0] = read_real()  # noqa: F821
@@ -697,8 +700,8 @@ def _herald_cfg(m):
 # every point reads |0> (and a fire that is merely LATE plays the PREVIOUS pulse's parameters,
 # SOC_TIPS §5). `herald_offset` is derived to give exactly that:
 #
-#     hoff = seq + delay + READOUT_LEAD + 2·SEP
-#         ⇒ (t_ro − SEP − seq) − (t_h + delay + READOUT_LEAD) == SEP
+#     hoff = seq + delay + READOUT_LEAD + SEP + LEAD + POST_MARGIN
+#         ⇒ (t_ro − SEP − seq) − (t_h + delay + READOUT_LEAD) == LEAD + POST_MARGIN
 #
 # which is a statement about WHEN pulses leave the converters, so that is where it is asserted.
 # The (count, kept) decode and its denominator are host-pure in test_cal_host. ONE test: there is
@@ -710,8 +713,8 @@ HERALD_NCAP = 16000      # the image load (~11.5 k batches) + boot + the one her
 @pytest.mark.cosim
 def test_herald_grid_geometry(cosim):
     """L1 — one heralded Amplitude point through the production class, model off: two readout
-    windows `herald_offset` apart, the swept gate between them, a full LEAD of posting lead after
-    the herald window closes, and a clean SEP before the measurement opens."""
+    windows `herald_offset` apart, the swept gate between them, LEAD + POST_MARGIN of posting
+    lead after the herald window closes, and a clean SEP before the measurement opens."""
     drv, m = cosim
     q = 0
     cfg = _cfg(m, F_GE, x90_amp=0.495, relax=8)
@@ -734,9 +737,54 @@ def test_herald_grid_geometry(cosim):
     assert len(gate_win) == 1 and gate_win[0][1] - gate_win[0][0] == d, \
         f"the swept gate did not reach the gate DAC as one {d}-batch window: {gate_win}"
     g_start, g_end = gate_win[0]
-    assert g_start - (h_start + ddly + READOUT_LEAD) == LEAD, \
+    assert g_start - (h_start + ddly + READOUT_LEAD) == LEAD + POST_MARGIN, \
         "the drive gets no full posting lead after the herald read (the drive-drop trap)"
     assert m_start - g_end == SEP, "the sequence does not end a clean SEP before the measurement"
+
+
+# ── R4 at the queue's depth: a straight-line run longer than the queue ──
+
+@pytest.mark.cosim
+@pytest.mark.parametrize("d", [PUSH, 4])
+def test_a_run_longer_than_the_queue(cosim, d):
+    """L1 — D + 8 gates in a row (D = the build's queue depth), each with its own phase, behind a
+    herald read so the core starts pushing them as late as it ever does. The first D are pushed
+    at once and the last 8 wait for the play D before them. Every gate plays the golden window at
+    its own phase, where the compiler placed it: none dropped (an unpaced push into a full queue
+    is), none late (a late one plays the previous gate's phase). PUSH-batch gates run back to
+    back, one window; 4-batch gates are closer than the core can push them, so R4 spreads them."""
+    from riscq.cal.experiment import Experiment
+    from riscq.cal.measure import Measure
+    from riscq.cal.sequence import Gate
+    from riscq.pulses import golden
+    drv, m = cosim
+    q = 0
+    n = m.params.queue_depth + 8
+    cfg = _cfg(m, F_GE, relax=8)
+    drv.sim.set_model({"kind": "zero"})
+    p = Pulse(envelopes.square(4 * d), freq_hz=F_GE, amp=0.495)
+    lines = p.packed_lines(m, GATE_CH)
+    assert len(lines) == d
+    phases = [0.37 * k for k in range(n)]
+    exp = Experiment(cfg, [q], {q: [Gate(p, phase=phi) for phi in phases]}, {q: ()}, (),
+                     Measure.counts(herald=True), 1, "deep")
+    handle = drv.sim.dac_capture_arm(m.gate_dac(q), HERALD_NCAP)
+    exp.run(drv)
+    t0, cap = drv.sim.dac_capture_get(handle)
+    wins = _dac_windows(t0, cap)
+    at = [r.t.const for r in exp.compiled[q][0].rows]          # the gates' starts, from t_ro
+    assert len(at) == n and sum(e - s for s, e in wins) == n * d, f"not {n} whole gates: {wins}"
+    assert (len(wins) == 1) == (d == PUSH), f"{d}-batch gates: {wins}"
+    start = wins[0][0] - at[0]
+
+    def plays(k, j) -> bool:
+        """Gate k's window is the golden one at gate j's phase."""
+        t = start + at[k]
+        return np.array_equal(cap[t - t0:t - t0 + d], golden.pulse_window(
+            lines, p.amp_code(), p.freq_code(m), units._phase_code(phases[j]), t, d))
+
+    late = {k: [j for j in range(n) if plays(k, j)] for k in range(n) if not plays(k, k)}
+    assert not late, f"gates off their golden window (the phases they play instead): {late}"
 
 
 # ── cost accounting: a batched cal is O(1) client seam ops in one run ──

@@ -71,7 +71,7 @@ resource balancer; the adder tree and accumulator are fabric CARRY8.
 
 ## Derived window alignment (the load-bearing contract)
 
-Still the central rule, and still zero magic constants: the accumulator reads the tree output
+The central rule, with zero magic constants: the accumulator reads the tree output
 `Ldemod` cycles after the corresponding ADC/carrier batch entered, where
 
 ```
@@ -124,12 +124,11 @@ contract; the window length is the demod pulse's `dur` (a 16-bit field), so the 
 
 - ADC/carrier batch → tree output: `Ldemod` cycles (see above).
 - `res.valid` rises two cycles after the last in-window batch's product reaches the tree output
-  (falling-edge detect + register) — the same settle behavior software saw before.
+  (falling-edge detect + register).
 - `io.demodData` is valid for exactly `dur` cycles per window, `valid` and payload self-aligned
   (`valid = Delay(carrier.valid, mulLatency)`, payload the `ComplexMul` outputs).
-- The previous software-armed decoder closed OOC post-route ~720 MHz on the `-2` part (N=16, w=16,
-  `saturate=false`); the carrier-triggered design only removes logic from that path (the 32-bit time compare, the
-  FSM, the accumulator enables), so no regression is expected — re-measure at sign-off.
+- No time compare, FSM or accumulator enable sits on the path — only the per-lane `ComplexMul`, the
+  adder tree and the free-running accumulator. Post-route fmax: `ReadoutVivadoRouteBench` (below).
 
 ## Interface & configuration
 
@@ -148,6 +147,7 @@ The component exports `mulLatency` and `demodLatency` for the SoC's time-alignme
 ```bash
 mill runMain riscq.dsp.pulse.ReadoutGen               # emit ReadoutDecoder.v
 mill runMain riscq.dsp.pulse.sim.ReadoutDecoderSim    # end-to-end golden integral + window
+mill runMain riscq.dsp.pulse.bench.ReadoutVivadoRouteBench  # OOC post-route fmax (RISCQ_READOUT_SATURATE to A/B)
 ```
 
 ## Verification

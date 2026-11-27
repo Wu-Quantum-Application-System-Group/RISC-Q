@@ -44,11 +44,31 @@ buffer.
 ### Single-outstanding halt handshake
 
 `cmd` is raised once (`active && !cmdSent`); `cmdSent`/`rspGot` track the in-flight request and reset
-at commit (`down.isFiring`); `haltWhen(isValid && (IS_LOAD || IS_STORE) && !rspNow)` holds the stage
-until the response (or its already-captured copy) is present. The wrong-path cancel is kept out of
+at commit (`down.isFiring`); `haltWhen(isValid && (IS_LOAD || IS_STORE) && !done)` holds the stage
+until the response (or its already-captured copy) is present — `done = rspNow`, except for a store
+under `storeNoRsp` (below). The wrong-path cancel is kept out of
 that halt qualifier (a cancelled access is only ever hit on its first cycle, so the extra halted cycle
 sits inside the mispredict flush shadow); `cmd.valid` still gates on `active`. Because `dBus.rsp` is a
 Flow, the LSU is always ready for it.
+
+### Non-halting stores (`storeNoRsp`)
+
+A store's response carries nothing: on the SoC it is the [posted-store shim](../soc/PostedStoreShim.md)'s
+synthetic ack, one cycle after the store was buffered. With `RiscqParam.storeNoRsp` a store is
+**done when the bus takes its command** — `cmdSent || dBus.cmd.ready` — and only a load waits for
+`rsp`. The stage then halts on a store only while the bus is not ready (the store buffer is full).
+
+This changes the bus contract, so it is a flag and the bus must match: **the slave answers loads
+only.** A stray store ack would arrive while the *next* instruction sits in the stage and be taken
+as its response. `RiscqFiber` builds the shim with `ackStores = !storeNoRsp`; `SimMem` reads the
+flag off the plugin and, for such a core, also refuses a command one cycle in four so the
+hold-on-not-ready path runs under RVLS. With the flag a store can be followed by a load of the same
+word on the next cycle — which is why the shim counts the stores it still owes instead of looking at
+its buffer's output (see its page).
+
+Measured on the SoC (the `sim-2q` build): a store 2 → 1 cycle, and a burst
+of puts keeps one a cycle — their acks return before the shim's in-flight bound is reached. Default
+off in `RiscqParam`; on in the SoC recipe (`PulseTableSoc`).
 
 ### Latch operands on the first active cycle
 
@@ -82,7 +102,8 @@ in the SoC map (put window, readout, data RAM).
 ## Latency / timing
 
 II depends on the memory: a load/store halts `executeAt` until `rsp` returns (one cycle on the
-on-chip data RAM). Straight-line non-memory code is unaffected.
+on-chip data RAM); with `storeNoRsp` a store does not halt unless the bus refuses it. Straight-line
+non-memory code is unaffected.
 
 ## Verification
 
@@ -95,7 +116,11 @@ covers the surrounding execute datapath. The fabric-wired core runs the same sui
 ```bash
 mill runMain riscq.riscv.sim.RvTestSim
 mill runMain riscq.soc.sim.RamOnFabricSim
+RISCQ_STORE_NO_RSP=1 mill runMain riscq.riscv.sim.RvTestSim       # non-halting stores, 43/43
+RISCQ_STORE_NO_RSP=1 mill runMain riscq.soc.sim.RamOnFabricSim    # … through the shim, 25/25
 ```
+
+(`RISCQ_WAVE=0` skips the FST dump on a host without `lz4.h`.)
 
 ## Related
 

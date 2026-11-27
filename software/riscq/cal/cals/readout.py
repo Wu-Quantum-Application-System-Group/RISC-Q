@@ -10,7 +10,8 @@ import math
 
 import numpy as np
 
-from riscq.cal import base
+from riscq import run as rq
+from riscq.cal import base, fits
 from riscq.cal.axes import Axis, Param
 from riscq.cal.base import SEP, Result, batches, seconds
 from riscq.cal.calibration import Calibration
@@ -18,7 +19,7 @@ from riscq.cal.experiment import Experiment
 from riscq.cal.measure import Measure
 from riscq.cal.analysis.classifier import Classifier, res_fidelity
 from riscq.cal.sequence import Cond, Gate, Meas
-from riscq.map import READOUT_MAX_WIN_LOG2, pack16
+from riscq.map import ADC_BATCH, READOUT_MAX_WIN_LOG2, pack16
 from riscq.pulses import units
 
 PREP = Param("prep", (0, 1))
@@ -171,15 +172,19 @@ class Separation(Calibration):
 
 class Resonator(Calibration):
     """Resonator spectroscopy (qcal's `Resonator`): the |0> readout response over an
-    evenly spaced frequency list, summed coherently on-core (IQSUM). Proposes nothing."""
+    evenly spaced frequency list, summed coherently on-core (IQSUM). Characterization by default —
+    nothing is proposed. `hanger=True` fits the magnitude to a notch on a sloped background
+    (`fits.fit_hanger`, slab's resonator fit) and proposes `readout/{q}/{freq, kappa, qi, qe}`.
+    `shift` bits come off each shot's integral before it joins the int32 sum (default none)."""
 
-    def __init__(self, cfg, qubits, freqs, shots=64):
-        super().__init__(cfg, qubits, shots)
+    def __init__(self, cfg, qubits, freqs, shots=64, hanger=False, shift=0):
+        super().__init__(cfg, qubits, shots, shift=shift)
         self.freqs = freqs if isinstance(freqs, dict) else {q: freqs for q in self.qubits}
+        self.hanger = bool(hanger)
 
     def run(self, drv) -> Result:
         m = base.socmap(drv)
-        sh = max(0, (self.shots - 1).bit_length())
+        sh = self.shift
         fs = units.sample_rate(m.params)
         axes, meas = {}, {}
         for q in self.qubits:
@@ -197,18 +202,27 @@ class Resonator(Calibration):
             meas[q] = Measure.iqsum(sh, meas=Meas(freq=axes[q][0]))
         series = Experiment(self.cfg, self.qubits, {q: [] for q in self.qubits}, axes, (), meas,
                             self.shots, label="Resonator").run(drv)
-        data, fit = {}, {}
+        data, fit, proposal, oks = {}, {}, {}, {}
         for q in self.qubits:
             iq = series[q].y * (1 << sh) / self.shots            # mean IQ per point
             data[q] = {"x": axes[q][0].values, "iq": iq, "mag": np.abs(iq)}
-            fit[q] = None
+            fit[q], oks[q] = None, True
+            if self.hanger:
+                f = fit[q] = fits.fit_hanger(data[q]["x"], data[q]["mag"])
+                oks[q] = bool(f.ok)
+                if f.ok:
+                    proposal.update({f"readout/{q}/freq": f.value,
+                                     **{f"readout/{q}/{k}": float(f.params[k]) for k in ("kappa", "qi", "qe")}})
         self.data, self.fit = data, fit
-        return Result(True, data, fit, {}, self.cfg, f"Resonator {self.qubits}")
+        return Result(all(oks.values()), data, fit, proposal, self.cfg, f"Resonator {self.qubits}",
+                      oks=oks)
 
 
 class Punchout(Calibration):
     """The readout punchout map: the |0> response over a freq × drive-amplitude grid,
-    the amplitude a runtime param on the readout slot. Proposes nothing."""
+    the amplitude a runtime param on the readout slot. The resonance moves between the lowest
+    and the highest amplitude row by the Lamb shift, proposed as `readout/{q}/lamb` (high − low,
+    slab's `ResSpecPower`) when both rows fit a Lorentzian."""
 
     def __init__(self, cfg, qubits, amps=(0.05, 0.2, 0.5), span=2.5e6, points=31, shots=16):
         super().__init__(cfg, qubits, shots)
@@ -222,16 +236,20 @@ class Punchout(Calibration):
         meas = {q: Measure.raw(phase=None, meas=Meas(freq=axes[q][0], amp=amp)) for q in self.qubits}
         series = Experiment(self.cfg, self.qubits, {q: [] for q in self.qubits}, axes, (amp,), meas,
                             self.shots, label="Punchout").run(drv)
-        data, fit = {}, {}
+        data, fit, proposal = {}, {}, {}
         for q in self.qubits:
             rows = []
             for a in amp.values:
                 z = series[q].y[(a,)].reshape(self.points, self.shots, 2).mean(1)
                 rows.append(np.hypot(z[:, 0], z[:, 1]))
-            data[q] = {"x": axes[q][0].values, "amps": np.array(self.amps, float), "mag": np.array(rows)}
-            fit[q] = None
+            x = axes[q][0].values
+            data[q] = {"x": x, "amps": np.array(self.amps, float), "mag": np.array(rows)}
+            low, high = (fits.fit_lorentzian(x, rows[int(pick(self.amps))]) for pick in (np.argmin, np.argmax))
+            fit[q] = (low, high)
+            if low.ok and high.ok:
+                proposal[f"readout/{q}/lamb"] = data[q]["lamb"] = float(high.value - low.value)
         self.data, self.fit = data, fit
-        return Result(True, data, fit, {}, self.cfg, f"Punchout {self.qubits}")
+        return Result(True, data, fit, proposal, self.cfg, f"Punchout {self.qubits}")
 
 
 class Fidelity(Calibration):
@@ -381,6 +399,109 @@ class Window(Calibration):
         self.data, self.fit = data, fit
         return Result(all(oks.values()), data, fit, proposal, cfg,
                       f"Window {self.qubits} {self.knob}", oks=oks)
+
+
+class ReadoutOpt(Calibration):
+    """Readout optimisation (slab's `SingleShotOptExperiment`): the single-shot fidelity over a
+    grid of the drive amplitude `amps` = (lo, hi, points) × the readout length `durs` (seconds,
+    drive and window together) × the frequency offsets `dfs` (Hz from the stored one). The
+    amplitude is swept on-core in RAW mode, both prep states; every (length, offset) is its own
+    compile. Each point is scored where its own shots landed — the GMM classifier's confusion
+    diagonal — so the map does not inherit the demod phase of the point it started from. Proposes
+    the argmax as `readout/{q}/{amp, dur, demod/dur, freq}`; `low_gain=True` takes instead the
+    smallest amplitude, then the shortest length, within `tol` of it (slab's rule for a fidelity
+    plateau). `data[q]["edge"]` names the swept axes whose winner sits on their boundary — widen
+    those. Re-run `ReadoutCalibration` afterwards: the demod phase belongs to the new point."""
+
+    def __init__(self, cfg, qubits, amps=(0.01, 0.1, 9), durs=(1.2e-6,), dfs=(0.0,), shots=500,
+                 gate="X90", low_gain=False, tol=0.02):
+        super().__init__(cfg, qubits, shots)
+        self.amps, self.durs, self.dfs = amps, [float(d) for d in durs], [float(f) for f in dfs]
+        self.gate, self.low_gain, self.tol = gate, bool(low_gain), float(tol)
+
+    def run(self, drv) -> Result:
+        lo, hi, n = self.amps
+        axis = Axis.amp(lo, hi, int(n))
+        fid = {q: np.zeros((len(self.dfs), len(self.durs), axis.n)) for q in self.qubits}
+        for i, df in enumerate(self.dfs):
+            for j, dur in enumerate(self.durs):
+                cfg = self.cfg.copy()
+                for q in self.qubits:
+                    cfg[f"readout/{q}/freq"] = float(self.cfg[f"readout/{q}/freq"]) + df
+                    cfg[f"readout/{q}/dur"] = cfg[f"readout/{q}/demod/dur"] = dur
+                series = Experiment(cfg, self.qubits, {q: _prepped(self.gate) for q in self.qubits},
+                                    {q: (axis,) for q in self.qubits}, (PREP,),
+                                    Measure.raw(phase=0.0, meas=Meas(amp=axis)), self.shots,
+                                    label="ReadoutOpt").run(drv)
+                for q in self.qubits:
+                    iq0, iq1 = (series[q].y[(p,)].reshape(axis.n, self.shots, 2) for p in (0, 1))
+                    fid[q][i, j] = [np.mean(np.diag(Classifier(iq0[k], iq1[k]).confusion()))
+                                    for k in range(axis.n)]
+        data, fit, proposal = {}, {}, {}
+        for q in self.qubits:
+            f = fid[q]
+            near = np.argwhere(f >= f.max() - self.tol) if self.low_gain else \
+                np.argwhere(f == f.max())
+            i, j, k = min(map(tuple, near), key=lambda ijk: (ijk[2], ijk[1], ijk[0]))
+            edge = [name for name, idx, size in (("freq", i, len(self.dfs)), ("dur", j, len(self.durs)),
+                                                 ("amp", k, axis.n)) if size > 2 and idx in (0, size - 1)]
+            data[q] = {"x": axis.values, "durs": np.array(self.durs), "dfs": np.array(self.dfs),
+                       "fidelity": f, "best": (int(i), int(j), int(k)), "edge": edge}
+            fit[q] = float(f[i, j, k])
+            proposal.update({f"readout/{q}/amp": float(axis.values[k]),
+                             f"readout/{q}/dur": self.durs[j], f"readout/{q}/demod/dur": self.durs[j],
+                             f"readout/{q}/freq": float(self.cfg[f"readout/{q}/freq"]) + self.dfs[i]})
+        self.data, self.fit = data, fit
+        return Result(True, data, fit, proposal, self.cfg, f"ReadoutOpt {self.qubits}")
+
+
+class ToF(Calibration):
+    """Time of flight (slab's `ToFCalibrationExperiment`): fire the readout drive alone — `dur`
+    seconds at `amp`, default the config's — and read the raw ADC trace it triggers (`robs`: one
+    row per batch, from the drive's first batch on), `rounds` times. Each trace is mixed down on
+    the host at the readout tone as the ADC sees it, smoothed over `smooth` batches, turned onto
+    its own phase and averaged. The round trip is where the magnitude first reaches `level` of its
+    maximum → `readout/{q}/demod/delay`. One qubit per run: the trace sums every mapped ADC.
+
+    The trace row and the demod window sit behind the same DAC and ADC pipelines, so a row index
+    IS the demod delay to within two batches. Behind a resonator of ring-up time τ the `level`
+    crossing reads late by about `level`·τ — the window then opens once the tone is up."""
+
+    def __init__(self, cfg, q, dur=3e-6, amp=None, rounds=100, level=0.1, smooth=8):
+        super().__init__(cfg, q, 1)
+        assert len(self.qubits) == 1, "ToF takes one qubit: the trace is shared by every core"
+        self.dur, self.amp, self.rounds = float(dur), amp, int(rounds)
+        self.level, self.smooth = float(level), int(smooth)
+
+    def run(self, drv) -> Result:
+        q, m = self.qubits[0], base.socmap(drv)
+        rows = batches(self.dur, m)
+        assert rows <= m.params.rob_depth, \
+            f"a {rows}-batch drive overruns the {m.params.rob_depth}-row trace of this build"
+        cfg = self.cfg.copy()
+        cfg[f"readout/{q}/dur"] = self.dur
+        if self.amp is not None:
+            cfg[f"readout/{q}/amp"] = float(self.amp)
+        exp = Experiment(cfg, [q], {q: []}, {q: ()}, (), Measure.counts(), 1, label="ToF")
+        progs, _, timeout = exp.compile(drv)
+        code = units._demod_code(float(cfg[f"readout/{q}/freq"]), m.params)
+        lo = np.exp(-1j * math.pi * code * np.arange(rows * ADC_BATCH) / (1 << 15))
+        box = np.ones(self.smooth) / self.smooth
+        z = np.zeros(rows, complex)
+        for _ in range(self.rounds):
+            rq.rerun(drv, m, progs, params={}, results=["out"], timeout=timeout)
+            trace = rq.read_robs(drv, m, rows * ADC_BATCH * 4).astype(float)
+            one = np.convolve((trace * lo).reshape(rows, ADC_BATCH).mean(1), box)[:rows]   # trailing
+            z += one * np.exp(-1j * np.angle(one.sum()))
+        mag = np.abs(z) / self.rounds
+        edge = int(np.argmax(mag >= self.level * mag.max()))
+        up = mag[edge + self.smooth:]
+        ok = bool(len(up) and up.mean() > 3 * up.std())            # a plateau, not noise
+        data = {q: {"x": np.arange(rows) / m.params.dsp_freq_hz, "y": mag, "iq": z / self.rounds,
+                    "edge": edge}}
+        self.data, self.fit = data, {q: edge}
+        return Result(ok, data, {q: edge}, {f"readout/{q}/demod/delay": seconds(edge, m)}, self.cfg,
+                      f"ToF {self.qubits}", oks={q: ok})
 
 
 def classifier3(cfg, qubits, drv, shots=64, prep2=("x90", "x90", "EF/x")):

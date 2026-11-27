@@ -210,6 +210,75 @@ class RPEPhase(RPEAmplitude):
         return self._result(data, fit, proposal, oks)
 
 
+class RPEX90(RPEPhase):
+    """qcal's `RPE(gate='X90')` circuit for circuit: the direct train at `depth` and `depth + 1`
+    X90s (cosine / sine, ONE circuit each — the ± outcomes are the two readout results, as
+    qcal's `analyze_x90` pairs them), and the interleaved echo block repeated `depth` times with
+    a `tail` of 0 / 1 closing X90s. qcal removes duplicate circuits, so eight depths are 31
+    settings; here they are the direct experiment's 15 train lengths plus 8 × 2 echo reruns.
+    Neither experiment is padded to the other's grid, as qcal's circuits each take their own
+    length. `x90_angles` is qcal's linearized estimator; both the amplitude (from X) and the
+    virtual-Z pair (from the tilt) are proposed."""
+
+    TRAINS = (("cos", 0), ("sin", 1))
+    TAILS = (("cos", 0), ("sin", 1))
+
+    def _ns(self) -> tuple:
+        return tuple(sorted({d + off for d in self.depths for _, off in self.TRAINS}))
+
+    def _echo_params(self):
+        self._depth = Param("depth", self.depths)
+        self._tail = Param("tail", tuple(off for _, off in self.TAILS))
+        return (self._depth, self._tail)
+
+    def sequence(self, q, x):
+        return [Train(Gate("x90"), self._ng)]
+
+    def _pair(self, P1, sine) -> tuple:
+        """One circuit's (n_plus, n_minus): `1` is the plus outcome of a sine circuit, `0` of a
+        cosine circuit (qcal's `process_cos(d, (n0, n1))` / `process_sin(d, (n1, n0))`)."""
+        n1 = _n(P1, self.shots)
+        return (n1, self.shots - n1) if sine else (self.shots - n1, n1)
+
+    def _counts(self, y) -> dict:
+        return {name: {d: self._pair(y[(d + off,)], name == "sin") for d in self.depths}
+                for name, off in self.TRAINS}
+
+    def run(self, drv) -> Result:
+        direct = self._series(drv)
+        echo = self._series(drv, sequence=self._echo, params=self._echo_params())
+        data, fit, proposal, oks = {}, {}, {}, {}
+        for q in self.qubits:
+            dc, ye = self._counts(direct[q].y), echo[q].y
+            ec = {name: {d: self._pair(ye[(d, off)], name == "sin") for d in self.depths}
+                  for name, off in self.TAILS}
+            amp_path, vz_path = f"qubit/{q}/x90/amp", f"qubit/{q}/x90/vz"
+            amp = float(self.cfg[amp_path])
+            pair = [float(v) for v in self.cfg.get(vz_path, [0.0, 0.0])]
+            data[q] = {"depths": self.depths, "counts": dc, "echo": ec, "amp": amp, "vz": pair}
+            oks[q] = False
+            try:
+                angles = x90_angles(dc["cos"], dc["sin"], ec["cos"], ec["sin"], self.shots, self.depths)
+            except RPEBranchError as exc:
+                data[q]["error"] = str(exc)
+                continue
+            self.angles[q] = fit[q] = angles
+            data[q]["contrast"] = angles.contrast
+            theta, z = angles.trusted["X"], angles.trusted["Z"]
+            if theta <= 0:                                    # a non-positive angle is not a gate
+                continue
+            self.recovered_angle[q] = theta
+            proposal[amp_path] = float(np.clip(
+                damped_update(amp, X90_TARGET / theta - 1.0, gain=self.gain,
+                              max_step=self.max_step, multiplicative=True), 0.0, 1.0))
+            shift = vz_correction(theta, z)
+            self.recovered_tilt[q] = shift
+            phi = damped_update(0.5 * (pair[0] + pair[1]), shift, gain=self.gain, max_step=self.max_step)
+            proposal[vz_path] = [phi, phi]
+            oks[q] = True
+        return self._result(data, fit, proposal, oks)
+
+
 class CZRPE(PairCalibration):
     """CZ ZZ / ZI / IZ generator angles by RPE (qcal `gate='CZ'`; the old CZRPE's
     docstring, incl. the gap-bias caveat): three conditional-Ramsey ladders — (0, 1) / (2, 3)

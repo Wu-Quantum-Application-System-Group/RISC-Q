@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="white-space:pre" width="980" height="640" viewBox="0 0 980 640" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <rect width="980" height="640" fill="#ffffff"/>
+  <text x="490" y="22" text-anchor="middle" font-size="16" font-weight="bold" fill="#222">Fig. 3 — how the host loads a program and talks to it through exports</text>
+
+  <!-- RAM column -->
+  <text x="140" y="50" text-anchor="middle" font-weight="bold" fill="#8430ce">core RAM (32 KB, code + data)</text>
+  <text x="34" y="70" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="10.5" fill="#555">0x8000_0000</text>
+  <rect x="40" y="76" width="200" height="86" fill="#e6f4ea" stroke="#188038"/>
+  <text x="140" y="98" text-anchor="middle" font-weight="bold">.text</text>
+  <text x="140" y="116" text-anchor="middle" font-size="11">_start (start.S), main</text>
+  <text x="140" y="132" text-anchor="middle" font-size="11">called kernels inlined</text>
+  <text x="140" y="148" text-anchor="middle" font-size="11">__mulsi3 … (muldiv.c)</text>
+  <rect x="40" y="162" width="200" height="150" fill="#fef7e0" stroke="#e37400"/>
+  <text x="140" y="182" text-anchor="middle" font-weight="bold">.data (in the image)</text>
+  <text x="140" y="200" text-anchor="middle" font-size="11">__rq_status · __rq_magic</text>
+  <rect x="52" y="208" width="176" height="28" rx="4" fill="#fff" stroke="#e37400"/>
+  <text x="140" y="226" text-anchor="middle" font-size="11">export[int]  amp, n, …</text>
+  <rect x="52" y="240" width="176" height="28" rx="4" fill="#fff" stroke="#e37400"/>
+  <text x="140" y="258" text-anchor="middle" font-size="11">tables  gate[2] ro[1] demod[1]</text>
+  <rect x="52" y="272" width="176" height="28" rx="4" fill="#fff" stroke="#e37400"/>
+  <text x="140" y="290" text-anchor="middle" font-size="11">Array(n, input=True)</text>
+  <rect x="40" y="312" width="200" height="62" fill="#e8f0fe" stroke="#1a73e8"/>
+  <text x="140" y="332" text-anchor="middle" font-weight="bold">.bss (zeroed at boot)</text>
+  <text x="140" y="350" text-anchor="middle" font-size="11">export[Array] results  iq[…]</text>
+  <text x="140" y="366" text-anchor="middle" font-size="11" fill="#555">not in the image: no load cost</text>
+  <rect x="40" y="374" width="200" height="96" fill="#fff" stroke="#bbb" stroke-dasharray="4 3"/>
+  <text x="140" y="426" text-anchor="middle" fill="#888">free</text>
+  <rect x="40" y="470" width="200" height="40" fill="#f1f3f4" stroke="#888"/>
+  <text x="140" y="494" text-anchor="middle">stack (1 KB reserve)</text>
+  <text x="34" y="526" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="10.5" fill="#555">0x8000_8000</text>
+  <text x="140" y="552" text-anchor="middle" font-size="11" fill="#555">Array(n, host=True) lives in</text>
+  <text x="140" y="568" text-anchor="middle" font-size="11" fill="#555">PS DDR4 instead (Fig. 4)</text>
+
+  <!-- steps -->
+  <rect x="290" y="40" width="420" height="250" rx="8" fill="#f5f8ff" stroke="#1a73e8"/>
+  <text x="300" y="60" font-weight="bold" fill="#1a73e8">rq.setup(drv, m, {0: prog})   — once per program</text>
+  <g font-size="11.5">
+    <circle cx="312" cy="86" r="10" fill="#1a73e8"/><text x="312" y="90" text-anchor="middle" fill="#fff" font-weight="bold">1</text>
+    <text x="330" y="84">reset ← 1</text><text x="330" y="99" fill="#555" font-size="10.5">host_ctrl + 0x00; the core is held, its RAM is the host's</text>
+    <circle cx="312" cy="128" r="10" fill="#1a73e8"/><text x="312" y="132" text-anchor="middle" fill="#fff" font-weight="bold">2</text>
+    <text x="330" y="126">write_block(image) at the RAM base</text><text x="330" y="141" fill="#555" font-size="10.5">.text + .rodata + .data in one block write</text>
+    <circle cx="312" cy="170" r="10" fill="#1a73e8"/><text x="312" y="174" text-anchor="middle" fill="#fff" font-weight="bold">3</text>
+    <text x="330" y="168">load_envelopes → each channel's envelope RAM</text><text x="330" y="183" fill="#555" font-size="10.5">(Fig. 2) — not in core RAM</text>
+    <circle cx="312" cy="212" r="10" fill="#1a73e8"/><text x="312" y="216" text-anchor="middle" fill="#fff" font-weight="bold">4</text>
+    <text x="330" y="210">load_tables → struct rq_slot gate[2] … by symbol</text><text x="330" y="225" fill="#555" font-size="10.5">the design-time slot codes, seated in data[31:16]</text>
+    <text x="300" y="258" fill="#555" font-size="10.5">un-programmed cores get a park word (j .) so the shared reset</text>
+    <text x="300" y="273" fill="#555" font-size="10.5">release never boots garbage</text>
+  </g>
+
+  <rect x="290" y="302" width="420" height="300" rx="8" fill="#f6fbf7" stroke="#188038"/>
+  <text x="300" y="322" font-weight="bold" fill="#188038">rq.rerun(drv, m, {0: prog}, params={0: {...}})   — every run</text>
+  <g font-size="11.5">
+    <circle cx="312" cy="348" r="10" fill="#188038"/><text x="312" y="352" text-anchor="middle" fill="#fff" font-weight="bold">5</text>
+    <text x="330" y="346">write_params: each export[int] by its symbol</text><text x="330" y="361" fill="#555" font-size="10.5">host addr = RAM window + (var_addr("amp") − 0x8000_0000)</text>
+    <circle cx="312" cy="390" r="10" fill="#188038"/><text x="312" y="394" text-anchor="middle" fill="#fff" font-weight="bold">6</text>
+    <text x="330" y="388">reset ← 0: start.S zeroes .bss, status = RUNNING,</text><text x="330" y="403">calls main() — your kernel</text>
+    <circle cx="312" cy="432" r="10" fill="#188038"/><text x="312" y="436" text-anchor="middle" fill="#fff" font-weight="bold">7</text>
+    <text x="330" y="430">every read of an export is a fresh volatile load:</text><text x="330" y="445">the host may rewrite it WHILE the kernel runs</text>
+    <circle cx="312" cy="474" r="10" fill="#188038"/><text x="312" y="478" text-anchor="middle" fill="#fff" font-weight="bold">8</text>
+    <text x="330" y="472">main returns → start.S stores CTRL_DONE (0x4010)</text><text x="330" y="487" fill="#555" font-size="10.5">host polls one register: DONE bits at host_ctrl + 0x50</text>
+    <circle cx="312" cy="516" r="10" fill="#188038"/><text x="312" y="520" text-anchor="middle" fill="#fff" font-weight="bold">9</text>
+    <text x="330" y="514">reset ← 1, then read_array("iq") by symbol</text><text x="330" y="529" fill="#555" font-size="10.5">size from the symbol table; the image stays loaded</text>
+    <text x="300" y="566" fill="#555" font-size="10.5">A sweep = rerun in a loop with new exports: no recompile, no</text>
+    <text x="300" y="581" fill="#555" font-size="10.5">reload. Only a change of code or envelopes needs compile + setup.</text>
+  </g>
+
+  <!-- arrows from steps to RAM -->
+  <line x1="290" y1="126" x2="242" y2="126" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+  <line x1="290" y1="210" x2="230" y2="254" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+  <line x1="290" y1="346" x2="230" y2="222" stroke="#188038" stroke-width="1.5" marker-end="url(#a)"/>
+  <line x1="290" y1="514" x2="242" y2="350" stroke="#188038" stroke-width="1.5" marker-end="url(#a)"/>
+
+  <!-- symbol table -->
+  <rect x="730" y="40" width="234" height="250" rx="8" fill="#fff" stroke="#8430ce"/>
+  <text x="847" y="60" text-anchor="middle" font-weight="bold" fill="#8430ce">Program symbols (from nm)</text>
+  <g font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">
+    <text x="742" y="84">name         addr      size</text>
+    <text x="742" y="104">main         80000070   …</text>
+    <text x="742" y="122">__rq_status  80000378   4</text>
+    <text x="742" y="140">__rq_magic   8000037c   4</text>
+    <text x="742" y="158">amp          80000380   4</text>
+    <text x="742" y="176">ro           80000390  16</text>
+    <text x="742" y="194">gate         800003b0  32</text>
+    <text x="742" y="212">iq           800003d0   8</text>
+  </g>
+  <text x="742" y="240" font-size="10.5" fill="#555">The host never hard-codes an address:</text>
+  <text x="742" y="256" font-size="10.5" fill="#555">every export, table and result is</text>
+  <text x="742" y="272" font-size="10.5" fill="#555">found by name (illustrative values).</text>
+
+  <rect x="730" y="302" width="234" height="300" rx="8" fill="#fff" stroke="#888"/>
+  <text x="847" y="322" text-anchor="middle" font-weight="bold">a parameter's annotation</text>
+  <text x="847" y="338" text-anchor="middle" font-weight="bold">decides where it lives</text>
+  <g font-size="11">
+    <text x="742" y="364" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace">comptime[T]</text>
+    <text x="752" y="380" fill="#555">folded into the code — no symbol</text>
+    <text x="742" y="406" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace">export[int]</text>
+    <text x="752" y="422" fill="#555">volatile int32 in .data, by name</text>
+    <text x="752" y="438" fill="#555">bound at compile → a literal (pinned)</text>
+    <text x="742" y="464" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace">export[Array]</text>
+    <text x="752" y="480" fill="#555">Array(n)             → .bss result</text>
+    <text x="752" y="496" fill="#555">Array(n, input=True) → .data input</text>
+    <text x="752" y="512" fill="#555">Array(n, host=True)  → PS DDR4</text>
+    <text x="742" y="538" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace">int / Array (bare)</text>
+    <text x="752" y="554" fill="#555">a called kernel's argument: a</text>
+    <text x="752" y="570" fill="#555">register / the caller's array</text>
+  </g>
+</svg>

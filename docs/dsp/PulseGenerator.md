@@ -141,7 +141,7 @@ Ports (full list in source): `io.time`/`io.startTime` (UInt, batch units); `io.a
 `PulseGeneratorParams` — the knobs that matter (rest in source): `batchSize` (N, power of two),
 `dataWidth` (w), `timeWidth` (batch-time counter), `memLatency`, `queueDepth`; `saturate` and
 `prescaleAmp` (above); `timeOffset` (external calibration added to every lead time); `phasorMethod`
-([`SinCosMethod.Cordic`](Cordic.md) default, 0 DSP / ~17 stages / no BRAM, vs `Taylor` —
+([`SinCosMethod.Cordic`](Cordic.md) default, 0 DSP / 19 stages / no BRAM, vs `Taylor` —
 [SinCos](SinCos.md)-style LUT + first-order correction, 2 DSP / 1 BRAM36 but shorter `regenCycles`);
 `realOutput` (tie `io.pulse.im = 0` for a real DAC so each envelope `ComplexMul`'s imag-output
 multiply is pruned, 3→2 DSP/lane); `queueImpl`/`queueUseVec`/`queueForFMax` (TimedQueue

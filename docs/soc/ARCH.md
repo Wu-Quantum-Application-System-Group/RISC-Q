@@ -93,7 +93,7 @@ plus equal delay ⇒ same cycle. The SoC sim / scheduling software must write bo
 **`startTime` also auto-advances on every fire**: a fire adds the fired entry's `dur` to that
 buffer's `startTime`, so a contiguous pulse train is one `set_start` + N−1 bare fires (an explicit
 `set_start` on the beat right after a fire overrides that increment — beat-order, absolute wins). The
-generator-facing export gained one **uniform** `RegNext` stage so each fired pulse captures `startTime` as
+generator-facing export carries one **uniform** `RegNext` stage so each fired pulse captures `startTime` as
 of its own fire beat (pre-increment); because that stage is identical in every buffer and the `TimedQueue`
 still pops by the *captured* `startTime` value, absolute pulse timing stays bit-identical for all existing
 `set_start`+`fire` software — the same-cycle-rise contract above is unchanged.

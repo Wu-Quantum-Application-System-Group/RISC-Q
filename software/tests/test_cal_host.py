@@ -14,7 +14,7 @@ The rule: every `@r.answer` here computes its populations from FIRST PRINCIPLES 
 textbook response of the sequence the class is running. None of them import from `riscq.cal` to
 decide what to return, and none were tuned until a test passed.
 
-Ported to the universal-cal classes (docs/software/cal.md): the classes, their knobs and their
+Ported to the one-kernel calibration classes (docs/software/cal.md): the classes, their knobs and their
 verdicts are unchanged, so every claim below is the one it was — only the ANSWERS moved to the new
 program shape (one `k_batched` per core: the on-core sweep is the runtime pair `x0`/`dx0`, a coupled
 virtual-Z ramp `x1`/`dx1`, the runtime params `r0..r3` in the class's `params()` order, and the
@@ -23,7 +23,6 @@ signal parity is recorded at commit 347f749.
 """
 
 import math
-import re
 from pathlib import Path
 
 import numpy as np
@@ -125,9 +124,9 @@ def _prep(params, key="r0") -> int:
 
 
 def _circuit(prog) -> str:
-    """Which Phase circuit a program carries: the experiment label names the generated header
-    (`seq_Phase_Y180_X90_core0.h`), which is what the old compile-time `seq` fold used to say."""
-    return re.search(r"seq_Phase_(\w+?)_core", prog.c_source).group(1)
+    """Which Phase circuit a program carries: its plan has the experiment's label
+    (`Phase/Y180_X90`), which is what the old compile-time `seq` fold used to say."""
+    return prog.bindings["seq"].label.split("/", 1)[1]
 
 
 def _demod_phase(prog) -> float:

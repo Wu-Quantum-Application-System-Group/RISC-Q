@@ -15,20 +15,30 @@ import riscq.riscv.misc.{DataMemBus, DataMemBusParam, MemBus}
 /**
  * Tilelink-izes the core's simplified [[DataMemBus]] (`cmd` Stream + `rsp` Flow) into a real Tilelink
  * master, so the data bus joins the fabric exactly like the fetch bus does. Every `cmd` becomes one
- * `a` (read → `Get`, write → `PutPartial`) and each Tilelink `d` answers the single-outstanding `rsp`
- * (the core is always ready, so `d.ready` is held high). This is the riscq analog of VexiiRiscv's
+ * `a` (read → `Get`, write → `PutPartial`) and each Tilelink `d` becomes one `rsp` (the core is
+ * always ready, so `d.ready` is held high). This is the riscq analog of VexiiRiscv's
  * `CachelessBusToTilelink`, minus AMO — it keeps the Tilelink boilerplate out of [[LsuPlugin]].
+ *
+ * The [[PostedStoreShim]] ahead of it keeps several stores in flight, and Tilelink wants a distinct
+ * source id on each in-flight request, so the ids are handed out in rotation. Nothing reads the id
+ * back: the shim tells a read response from a store ack by what it has outstanding.
+ *
+ * @param idCount source ids in rotation (a power of two) — at least the shim's in-flight bound.
  */
-case class DataMemBusToTilelink(p: DataMemBusParam) extends Component {
+case class DataMemBusToTilelink(p: DataMemBusParam, idCount: Int = 2) extends Component {
+  require(isPow2(idCount), s"idCount $idCount: the source id wraps as a plain counter")
   val io = new Bundle {
     val dm = slave(DataMemBus(p))
-    val tl = master(Bus(MemBus.param(p.addressWidth, p.dataWidth, withStore = true)))
+    val tl = master(Bus(MemBus.param(p.addressWidth, p.dataWidth, withStore = true, idCount = idCount)))
   }
+
+  val source = Reg(UInt(log2Up(idCount) bits))   // no reset: any starting id will do
+  when(io.tl.a.fire) { source := source + 1 }
 
   io.tl.a.arbitrationFrom(io.dm.cmd)
   io.tl.a.opcode  := io.dm.cmd.write ? Opcode.A.PUT_PARTIAL_DATA | Opcode.A.GET
   io.tl.a.param   := 0
-  io.tl.a.source  := 0
+  io.tl.a.source  := source
   io.tl.a.size    := log2Up(p.dataBytes)    // always a word
   io.tl.a.address := io.dm.cmd.address
   io.tl.a.mask    := io.dm.cmd.mask
@@ -36,7 +46,7 @@ case class DataMemBusToTilelink(p: DataMemBusParam) extends Component {
   io.tl.a.corrupt := False
   if (DebugId.enabled) io.tl.a.debugId := 0
 
-  io.tl.d.ready   := True                    // single-outstanding: always ready for the one response
+  io.tl.d.ready   := True                    // the core side never stalls a response
   io.dm.rsp.valid := io.tl.d.valid
   io.dm.rsp.data  := io.tl.d.data            // a store's AccessAck carries no data; the LSU ignores it
 }
@@ -53,13 +63,16 @@ case class DataMemBusToTilelink(p: DataMemBusParam) extends Component {
  * ordinary Tilelink master, unchanged.
  *
  * A [[PostedStoreShim]] is spliced onto that `DataMemBus` ahead of the bridge — stores ack locally in
- * one cycle (non-blocking writes), reads pass through. The shim rides the simplified bus, so it never
- * has to speak Tilelink.
+ * one cycle (non-blocking writes) and leave pipelined, reads pass through. The shim rides the
+ * simplified bus, so it never has to speak Tilelink. It pipelines stores inside one
+ * `2^storeWindowBits`-byte address window at a time.
  *
- * @param plugins       the core's plugin list (e.g. `RiscqParam().plugins()`).
- * @param storeBufDepth posted-store buffer depth.
+ * @param plugins         the core's plugin list (e.g. `RiscqParam().plugins()`).
+ * @param storeBufDepth   posted-store buffer depth, and the bound on stores in flight on `dBus`.
+ * @param storeWindowBits the shim's `windowBits`. The default suits any map with its slaves on
+ *                        64 KiB boundaries; a wider window is the SoC's call (see `PostedStoreShim`).
  */
-case class RiscqFiber(plugins: Seq[Hostable], storeBufDepth: Int = 4)
+case class RiscqFiber(plugins: Seq[Hostable], storeBufDepth: Int = 4, storeWindowBits: Int = 16)
     extends Area {
   val iBus = Node.down()
   val dBus = Node.down()
@@ -90,11 +103,13 @@ case class RiscqFiber(plugins: Seq[Hostable], storeBufDepth: Int = 4)
     iBus.bus.component.rework(iBus.bus << iMaster)
 
     // Data side: post stores, then bridge the simplified DataMemBus up to a Tilelink master, all inside
-    // the node's component (where its `bus` Handle is loaded).
-    forceMaster(dBus, MemBus.param(dMaster.p.addressWidth, dMaster.p.dataWidth, withStore = true).node.m)
+    // the node's component (where its `bus` Handle is loaded). One source id per store in flight.
+    val idCount = 1 << log2Up(storeBufDepth max 2)
+    forceMaster(dBus, MemBus.param(dMaster.p.addressWidth, dMaster.p.dataWidth, withStore = true, idCount).node.m)
     dBus.bus.component.rework {
-      val bridge = DataMemBusToTilelink(dMaster.p)
-      val shim = coreCd(PostedStoreShim(dMaster.p, storeBufDepth))  // stateful ⇒ pin to the core's reset
+      val bridge = DataMemBusToTilelink(dMaster.p, idCount)
+      val ackStores = !riscq.host[LsuPlugin].storeNoRsp     // the LSU's bus contract (RiscqParam.storeNoRsp)
+      val shim = coreCd(PostedStoreShim(dMaster.p, storeBufDepth, storeWindowBits, ackStores))  // stateful ⇒ pin to the core's reset
       shim.io.up   <> dMaster
       bridge.io.dm <> shim.io.down
       dBus.bus << bridge.io.tl

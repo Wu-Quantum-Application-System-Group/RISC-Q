@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="white-space:pre" width="980" height="672" viewBox="0 0 980 672" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#188038"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e37400"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a73e8"/></marker>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8430ce"/></marker>
+  </defs>
+  <rect width="980" height="672" fill="#ffffff"/>
+  <text x="490.0" y="22" text-anchor="middle" font-size="16" font-weight="bold" fill="#222">Fig. 5 — two cores meet only at the PutHub: a message is a store, a wait is a halting load</text>
+  <rect x="16" y="40" width="268" height="276" rx="8" fill="#e6f4ea" stroke="#188038" stroke-width="1.5"/>
+  <text x="150" y="60" text-anchor="middle" font-size="13" font-weight="bold" fill="#188038">core q0 (RISC-V + its channels)</text>
+  <text x="150" y="78" text-anchor="middle" font-size="11" fill="#555">gate → DAC 0 · ro → DAC 3 · demod ← ADC 8</text>
+  <text x="28" y="102" font-weight="bold">cross-core ops it uses</text>
+  <text x="36" y="122" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" fill="#1a73e8">publish(pair, bit)</text>
+  <text x="36" y="140" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" fill="#e37400">barrier(pair)</text>
+  <text x="36" y="158" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" fill="#8430ce">signal(go, x)</text>
+  <text x="28" y="196" font-weight="bold">inbox: written only by the hub</text>
+  <rect x="28" y="206" width="244" height="28" rx="4" fill="#fff" stroke="#1a73e8" stroke-width="1.5"/>
+  <text x="36" y="224" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" font-weight="bold" fill="#1a73e8">board[0]</text>
+  <text x="128" y="224" font-size="10.5" fill="#333">group word, one bit per core</text>
+  <rect x="28" y="240" width="244" height="28" rx="4" fill="#fff" stroke="#e37400" stroke-width="1.5"/>
+  <text x="36" y="258" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" font-weight="bold" fill="#e37400">release</text>
+  <text x="128" y="258" font-size="10.5" fill="#333">barrier time t0 (halting read)</text>
+  <rect x="28" y="274" width="244" height="28" rx="4" fill="#fff" stroke="#8430ce" stroke-width="1.5"/>
+  <text x="36" y="292" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" font-weight="bold" fill="#8430ce">mailbox 0, 1</text>
+  <text x="128" y="292" font-size="10.5" fill="#333">a 32-bit signal (halting read)</text>
+  <rect x="696" y="40" width="268" height="276" rx="8" fill="#e6f4ea" stroke="#188038" stroke-width="1.5"/>
+  <text x="830" y="60" text-anchor="middle" font-size="13" font-weight="bold" fill="#188038">core q1 (RISC-V + its channels)</text>
+  <text x="830" y="78" text-anchor="middle" font-size="11" fill="#555">gate → DAC 1 · ro → DAC 4 · demod ← ADC 9</text>
+  <text x="708" y="102" font-weight="bold">cross-core ops it uses</text>
+  <text x="716" y="122" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" fill="#1a73e8">publish(pair, bit)</text>
+  <text x="716" y="140" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" fill="#e37400">barrier(pair)</text>
+  <text x="716" y="158" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" fill="#8430ce">wait_signal(go)</text>
+  <text x="708" y="196" font-weight="bold">inbox: written only by the hub</text>
+  <rect x="708" y="206" width="244" height="28" rx="4" fill="#fff" stroke="#1a73e8" stroke-width="1.5"/>
+  <text x="716" y="224" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" font-weight="bold" fill="#1a73e8">board[0]</text>
+  <text x="808" y="224" font-size="10.5" fill="#333">group word, one bit per core</text>
+  <rect x="708" y="240" width="244" height="28" rx="4" fill="#fff" stroke="#e37400" stroke-width="1.5"/>
+  <text x="716" y="258" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" font-weight="bold" fill="#e37400">release</text>
+  <text x="808" y="258" font-size="10.5" fill="#333">barrier time t0 (halting read)</text>
+  <rect x="708" y="274" width="244" height="28" rx="4" fill="#fff" stroke="#8430ce" stroke-width="1.5"/>
+  <text x="716" y="292" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" font-weight="bold" fill="#8430ce">mailbox 0, 1</text>
+  <text x="808" y="292" font-size="10.5" fill="#333">a 32-bit signal (halting read)</text>
+  <rect x="330" y="40" width="320" height="276" rx="8" fill="#fef7e0" stroke="#e37400" stroke-width="1.5"/>
+  <text x="490.0" y="60" text-anchor="middle" font-size="13" font-weight="bold">PutHub (one per board, outside the cores)</text>
+  <text x="490.0" y="78" text-anchor="middle" font-size="11" fill="#555">every core's puts → ONE ordered stream → dispatch by node</text>
+  <rect x="342" y="92" width="296" height="52" rx="4" fill="#fff" stroke="#1a73e8" stroke-width="1.5"/>
+  <text x="352" y="112" font-size="11.5" font-weight="bold" fill="#1a73e8">group node g</text>
+  <text x="458" y="112" font-size="10.5" fill="#333">set bit `slot` of word g,</text>
+  <text x="458" y="128" font-size="10.5" fill="#333">re-put the whole word to every core</text>
+  <rect x="342" y="154" width="296" height="52" rx="4" fill="#fff" stroke="#e37400" stroke-width="1.5"/>
+  <text x="352" y="174" font-size="11.5" font-weight="bold" fill="#e37400">barrier node b</text>
+  <text x="458" y="174" font-size="10.5" fill="#333">count arrivals; on the last one,</text>
+  <text x="458" y="190" font-size="10.5" fill="#333">re-put the hub time t0 to each arriver</text>
+  <rect x="342" y="216" width="296" height="52" rx="4" fill="#fff" stroke="#8430ce" stroke-width="1.5"/>
+  <text x="352" y="236" font-size="11.5" font-weight="bold" fill="#8430ce">inbox node i</text>
+  <text x="458" y="236" font-size="10.5" fill="#333">forward the word unchanged</text>
+  <text x="458" y="252" font-size="10.5" fill="#333">to core i's mailbox</text>
+  <text x="490.0" y="296" text-anchor="middle" font-size="10.5" fill="#555">posted: the sender never waits · order is kept:</text>
+  <text x="490.0" y="310" text-anchor="middle" font-size="10.5" fill="#555">a bit published before an arrival lands before its release</text>
+  <path d="M150,118 C245.0,118 245.0,112 340,112" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#b)"/>
+  <path d="M122,136 C231.0,136 231.0,174 340,174" fill="none" stroke="#e37400" stroke-width="1.6" marker-end="url(#o)"/>
+  <path d="M126,154 L300,154 Q314,154 314,168 L314,228 Q314,242 340,242" fill="none" stroke="#8430ce" stroke-width="1.6" marker-end="url(#p)"/>
+  <path d="M710,118 C675.0,118 675.0,112 640,112" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#b)"/>
+  <path d="M710,136 C675.0,136 675.0,174 640,174" fill="none" stroke="#e37400" stroke-width="1.6" marker-end="url(#o)"/>
+  <path d="M342,128 C306.0,128 306.0,220 270,220" fill="none" stroke="#1a73e8" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#b)"/>
+  <path d="M638,128 C674.0,128 674.0,220 710,220" fill="none" stroke="#1a73e8" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#b)"/>
+  <path d="M342,190 C306.0,190 306.0,254 270,254" fill="none" stroke="#e37400" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#o)"/>
+  <path d="M638,190 C674.0,190 674.0,254 710,254" fill="none" stroke="#e37400" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#o)"/>
+  <path d="M638,252 C674.0,252 674.0,288 710,288" fill="none" stroke="#8430ce" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#p)"/>
+  <text x="490.0" y="332" text-anchor="middle" font-size="11" fill="#333">solid: puts from a core (posted stores) · dashed: re-puts from the hub into the inboxes</text>
+  <text x="16" y="368" font-weight="bold" fill="#333">Synchronization: both cores arrive when they are ready; the barrier hands both the SAME time t0</text>
+  <text x="16" y="418" font-size="11.5" font-weight="bold">core q0</text>
+  <line x1="110" y1="414" x2="940" y2="414" stroke="#bbb"/>
+  <text x="16" y="484" font-size="11.5" font-weight="bold">core q1</text>
+  <line x1="110" y1="480" x2="940" y2="480" stroke="#bbb"/>
+  <text x="16" y="560" font-size="11.5" font-weight="bold">DAC 0</text>
+  <line x1="110" y1="556" x2="940" y2="556" stroke="#bbb"/>
+  <text x="16" y="614" font-size="11.5" font-weight="bold">DAC 1</text>
+  <line x1="110" y1="610" x2="940" y2="610" stroke="#bbb"/>
+  <line x1="110" y1="634" x2="940" y2="634" stroke="#333" stroke-width="1.2" marker-end="url(#a)"/>
+  <text x="946" y="638" font-size="11">time</text>
+  <rect x="120" y="405" width="230" height="18" rx="3" fill="#cfe8d6"/>
+  <text x="235.0" y="418" text-anchor="middle" font-size="10.5">measure q0, publish its bit</text>
+  <rect x="120" y="471" width="440" height="18" rx="3" fill="#cfe8d6"/>
+  <text x="340.0" y="484" text-anchor="middle" font-size="10.5">busy for longer</text>
+  <line x1="350" y1="414" x2="610" y2="414" stroke="#e37400" stroke-width="3" stroke-dasharray="6 4"/>
+  <text x="445.0" y="400" text-anchor="middle" font-size="10.5" fill="#e37400">halted in barrier(): the core is stopped, not polling</text>
+  <circle cx="350" cy="414" r="5" fill="#e37400"/>
+  <text x="350" y="436" text-anchor="middle" font-size="10.5" fill="#e37400">arrive</text>
+  <circle cx="560" cy="480" r="5" fill="#e37400"/>
+  <text x="560" y="502" text-anchor="middle" font-size="10.5" fill="#e37400">arrive (the last one)</text>
+  <line x1="560" y1="470" x2="582" y2="382" stroke="#e37400" stroke-width="1.2"/>
+  <text x="586" y="386" font-size="10.5" fill="#e37400">hub: last arrival → stamp t0, re-put it to both</text>
+  <path d="M608,398 L616,414 L608,430" fill="none" stroke="#e37400" stroke-width="2"/>
+  <text x="622" y="418" font-size="10.5" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace">t = t0 + LEAD; play(t)</text>
+  <path d="M608,464 L616,480 L608,496" fill="none" stroke="#e37400" stroke-width="2"/>
+  <text x="622" y="484" font-size="10.5" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace">t = t0 + LEAD; play(t)</text>
+  <path d="M850,556 L850.0,555.9 L851.5,555.9 L853.0,555.8 L854.5,555.7 L856.0,555.5 L857.5,555.2 L859.0,554.7 L860.5,554.0 L862.0,553.0 L863.5,551.6 L865.0,549.9 L866.5,547.8 L868.0,545.2 L869.5,542.3 L871.0,539.1 L872.5,535.9 L874.0,532.8 L875.5,530.0 L877.0,527.9 L878.5,526.5 L880.0,526.0 L881.5,526.5 L883.0,527.9 L884.5,530.0 L886.0,532.8 L887.5,535.9 L889.0,539.1 L890.5,542.3 L892.0,545.2 L893.5,547.8 L895.0,549.9 L896.5,551.6 L898.0,553.0 L899.5,554.0 L901.0,554.7 L902.5,555.2 L904.0,555.5 L905.5,555.7 L907.0,555.8 L908.5,555.9 L910.0,555.9 L910,556 Z" fill="#1a73e8" fill-opacity="0.25" stroke="#1a73e8" stroke-width="1.6"/>
+  <path d="M850,610 L850.0,609.9 L851.5,609.9 L853.0,609.8 L854.5,609.7 L856.0,609.5 L857.5,609.2 L859.0,608.7 L860.5,608.0 L862.0,607.0 L863.5,605.6 L865.0,603.9 L866.5,601.8 L868.0,599.2 L869.5,596.3 L871.0,593.1 L872.5,589.9 L874.0,586.8 L875.5,584.0 L877.0,581.9 L878.5,580.5 L880.0,580.0 L881.5,580.5 L883.0,581.9 L884.5,584.0 L886.0,586.8 L887.5,589.9 L889.0,593.1 L890.5,596.3 L892.0,599.2 L893.5,601.8 L895.0,603.9 L896.5,605.6 L898.0,607.0 L899.5,608.0 L901.0,608.7 L902.5,609.2 L904.0,609.5 L905.5,609.7 L907.0,609.8 L908.5,609.9 L910.0,609.9 L910,610 Z" fill="#8430ce" fill-opacity="0.25" stroke="#8430ce" stroke-width="1.6"/>
+  <line x1="850" y1="436" x2="850" y2="640" stroke="#d93025" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <text x="850" y="654" text-anchor="middle" font-size="11" font-weight="bold" fill="#d93025">t: the same batch on both DACs</text>
+  <text x="110" y="654" font-size="10.5" fill="#555">Every core reads one shared batch counter, so the same t means the same instant on every converter.</text>
+</svg>

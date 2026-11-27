@@ -28,12 +28,24 @@ MEM_BASE = 0x80000000    # CPU boot vector = base of the unified I+D RAM
 READOUT_LEAD = 48
 
 # conservative schedule lead (batches): covers linkPipe + worst timed-queue lead + CPU jitter.
-# Pinned by the M1 margin test: the CPU's now()-read -> fire-landing path measured ~40 batches,
-# on top of the worst FIRED queue lead (phase, 35) — the M0 guess of 64 left the first ~9 window
-# batches with stale amp/phase on a fresh SoC. 96 = 40 + 35 + ~20 margin; the freq (phasor
-# regen) lead of linkPipe+52 only binds when freq is written against the pulse's startTime —
-# programs write freq early against startTime 0 (see test_pulse.PULSE_SRC).
-LEAD = 96
+# The floor is the worst FIRED queue lead (phase, 35) plus the posting path from the CPU's time read
+# to the fire landing in the queues. Measured in co-sim at linkPipe 4,
+# the minimum working lead is 56 for a bare `t = now() + lead; play(...)`, 70 for
+# test_pulse.PULSE_SRC (a RAM load and a RAM store sit between its time read and the play) and 71
+# for the tightest compiled path, a gate posted right after a herald read. 88 leaves that path 17
+# batches, and the whole co-sim tier passes at 76. It was 96 until the posted stores were pipelined
+# and `play` became one store: the same three paths then needed 62, 77 and 78. (The M0 guess of 64
+# left the first ~9 window batches with stale amp/phase on a fresh SoC.) The freq (phasor regen)
+# lead of linkPipe+52 only binds when freq is written against the pulse's startTime — programs
+# write freq early against startTime 0 (see test_pulse.PULSE_SRC).
+LEAD = 88
+
+# Lead of a HELD play (batches): `hold_puts_until(t - HOLD_LEAD); play(ch, s, t)`. The put leaves the
+# core when the hold releases, so the path is only the link and the queues — no time read, no CPU.
+# Measured in co-sim at linkPipe 4: the minimum working lead is 45
+# (phase lead 35 + 10 from the bridge to the queues), sharp. 60 leaves 15, and three more for a
+# set_phase_offset and the play's own store behind the hold.
+HOLD_LEAD = 60
 
 # Stamp correction of a timed-DIO capture (the DIO counterpart of dac_pipe): an entry scheduled at
 # batch t shows its edge at capture stamp t + DIO_PIPE. Measured 0 on the sim-dio build
@@ -135,6 +147,10 @@ class SocMap:
     BARRIER_NODE0 = LOCAL_NODES + GROUP_NODES     # node of barrier b = BARRIER_NODE0 + b
     INBOX_NODE0 = LOCAL_NODES + GROUP_NODES + BARRIER_IDS   # inbox unit of core i = INBOX_NODE0 + i; the
     #                                                          node carries its board: (board << 8) | unit
+    # The last local node is the PutBridge's own (SocSpecMap.waitNode): a store there is an in-stream
+    # wait marker, never forwarded — riscq.h hold_puts_until (docs/soc/PutBridge.md).
+    WAIT_NODE = LOCAL_NODES - 1
+    PUT_WAIT = PUT_WINDOW + (WAIT_NODE << 16)
     # the cross-core inbox registers (EventLink), past the channels' sinks: board words, the barrier
     # release mailbox, the signal mailboxes (one 0x20 window each; a put offset is CPU addr - SINK_BASE)
     INBOX_BOARD = 0x4300
@@ -152,6 +168,7 @@ class SocMap:
     RF_PHASE_OFFSET = 0xC           # virtual-Z phase added to the generator's phase input, code at data[31:16]
     RF_SLOT_STRIDE = 0x10           # slot i at (i+1)*0x10: +0 phase, +4 amp, +8 env, +12 dur
     RF_START_TIME = 0x4100          # full 32-bit batch time (low bits)
+    RF_PLAY_AT = 0x8000             # slot i at +4*i: write a start time -> set startTime and fire slot i (one store)
 
     # ── host window (CPU addresses; HostWindowBridge in RiscvSoc) ──
     # Write-only: a store here lands in PS DDR4 at host_base + (core << 24) + offset, so result
@@ -169,6 +186,7 @@ class SocMap:
     HOST_HOSTWIN_HI = 0x4C          # [7:0] = base[39:32], [31] = enable (0 at reset ⇒ funnel holds)
 
     LEAD = LEAD
+    HOLD_LEAD = HOLD_LEAD
 
     def __init__(self, params: SocSpec):
         self.params = params
@@ -303,7 +321,7 @@ class SocMap:
     # ── per-core channel table ──
     def put_addr_width(self, core: int = 0) -> int:
         """Width of the core's put window (the PutBridge's putAddrWidth): 16 + NODE_BITS."""
-        assert len(self.params.core(core).channels) <= self.LOCAL_NODES
+        assert len(self.params.core(core).channels) <= self.WAIT_NODE
         return 16 + self.NODE_BITS
 
     def inbox_node(self, core: int, board: int = 0) -> int:
@@ -461,9 +479,11 @@ class SocMap:
             ("RQ_DC_OFFSET", self.RF_DC_OFFSET),
             ("RQ_PHASE_OFFSET", self.RF_PHASE_OFFSET),
             ("RQ_SLOT_STRIDE", self.RF_SLOT_STRIDE), ("RQ_START_TIME", self.RF_START_TIME),
+            ("RQ_PLAY_AT", self.RF_PLAY_AT),
             ("RQ_HOSTWIN", self.HOSTWIN), ("RQ_HOSTWIN_BYTES", self.HOSTWIN_BYTES),
             # the put network: system nodes and the cross-core inbox
-            ("RQ_PUT_WINDOW", self.PUT_WINDOW), ("RQ_GROUP_NODE0", self.GROUP_NODE0),
+            ("RQ_PUT_WINDOW", self.PUT_WINDOW), ("RQ_PUT_WAIT", self.PUT_WAIT),
+            ("RQ_GROUP_NODE0", self.GROUP_NODE0),
             ("RQ_BARRIER_NODE0", self.BARRIER_NODE0), ("RQ_INBOX_NODE0", self.INBOX_NODE0),
             ("RQ_GROUPS", self.GROUP_NODES), ("RQ_BARRIER_IDS", self.BARRIER_IDS),
             ("RQ_INBOX_BOARD", self.INBOX_BOARD), ("RQ_INBOX_RELEASE", self.INBOX_RELEASE),
@@ -474,7 +494,7 @@ class SocMap:
             defines.append(("RQ_GATE_PULSE_NUM", cs.channel("gate").slots))
         defines += [
             ("RQ_ENV_DEPTH", min(ch.env_depth for ch in cs.channels)),
-            ("RQ_LEAD", LEAD), ("RQ_RO_LEAD", READOUT_LEAD),
+            ("RQ_LEAD", LEAD), ("RQ_HOLD_LEAD", HOLD_LEAD), ("RQ_RO_LEAD", READOUT_LEAD),
             ("RQ_RO_MAX_WIN", 1 << READOUT_MAX_WIN_LOG2),
         ]
         # the comment names the CHANNEL LIST, not the core: two cores with the same channels get

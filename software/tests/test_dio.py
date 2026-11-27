@@ -7,21 +7,21 @@ import numpy as np
 import pytest
 
 from riscq import run as rq
-from riscq.lang import Array, DioTable, ParamTable, compile_kernel, kernel
+from riscq.lang import Array, DioTable, ParamTable, compile_kernel, comptime, export, kernel
 from riscq.map import DIO_PIPE
 
 pytestmark = pytest.mark.cosim
 
 
 @kernel
-def k_ttl(ttl: ParamTable, out: Array, lead: int):
+def k_ttl(ttl: comptime[ParamTable], out: export[Array], lead: export[int]):
     init_pulse_params(ttl.pulses)
     t = now() + lead
     out[3] = t
-    play(ttl, ttl["on"], t)          # line 0 up at t, down at t+10, up at t+20, down at t+30
-    fire(ttl, ttl["off"])
-    fire(ttl, ttl["on"])
-    fire(ttl, ttl["off"])
+    play(ttl.ch, ttl["on"], t)          # line 0 up at t, down at t+10, up at t+20, down at t+30
+    fire(ttl.ch, ttl["off"])
+    fire(ttl.ch, ttl["on"])
+    fire(ttl.ch, ttl["off"])
     w = pop_event(ttl.sink)          # HALTS until the host drives an input edge
     out[0] = w
     out[1] = event_time(ttl.sink)

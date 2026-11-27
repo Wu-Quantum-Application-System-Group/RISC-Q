@@ -81,6 +81,25 @@ def test_sim_2q1c_converter_map():
     assert m.imem(2) == 2 * 0x10000
 
 
+def test_victor_1q_numbers():
+    """victor-1q is one core on the slab fridge wiring: gate on DAC 0 (0_228), readout
+    drive on DAC 3 (3_228), demod on ADC 5 (1_225), with a 4096-row trace (8.2 us — the default
+    1024 rows cannot hold a 0.58 us flight + a 1.2 us readout)."""
+    m = _map("victor-1q")
+    assert m.params.qubit_num == 1
+    assert (m.gate_dac(0), m.ro_dac(0), m.adc_of(0)) == (0, 3, 5)
+    assert [(c.name, c.slot_count, c.env_depth) for c in m.channels()] == [
+        ("gate", 32, 4096), ("ro", 1, 4096), ("demod", 1, 4096)]
+    assert m.mem_bytes == 8192 * 4
+    assert m.rob_bytes == 0x10000         # 128-bit row x 4096
+    assert m.rob_stride == 0x20000        # 2 x pow2ceil(rob_bytes) — the widest window of the build
+    assert m.region_size == 0x20000
+    assert [m.core_mem_base, m.pulse_mem_base, m.ro_env_base,
+            m.demod_env_base, m.rob_base, m.host_ctrl] == [k * 0x20000 for k in range(6)]
+    assert m.hostwin_bytes_total == 1 << 23   # one 8 MB window
+    assert SocParams.from_json(m.params.to_json()) == m.params
+
+
 def test_converter_map_round_trips_through_json():
     """The optional maps survive to_json/from_json (the co-sim get_params path serves the raw config,
     but the remote runner ships to_json — either way the client SocMap must reconstruct them)."""
@@ -109,13 +128,14 @@ def test_core_local_constants():
     assert (m.RF_GATE, m.RF_READOUT, m.RF_DEMOD) == (0x10000, 0x20000, 0x30000)
     assert (m.RF_FIRE, m.RF_FREQ, m.RF_SLOT_STRIDE, m.RF_START_TIME) == (0x0, 0x4, 0x10, 0x4100)
     assert m.RF_DC_OFFSET == 0x8
+    assert m.RF_PLAY_AT == 0x8000
     assert m.RF_PHASE_OFFSET == 0xC
     assert (m.HOST_RESET, m.HOST_TIME_OFF_LO, m.HOST_TIME_OFF_HI) == (0x0, 0x40, 0x44)
     assert (m.HOST_HOSTWIN_LO, m.HOST_HOSTWIN_HI) == (0x48, 0x4C)
     assert (m.HOSTWIN, m.HOSTWIN_BYTES) == (0x40000000, 1 << 24)
     assert [m.hostwin_offset(c) for c in range(2)] == [0, 1 << 24]
     assert m.hostwin_bytes_total == 2 << 24
-    assert m.LEAD == 96   # pinned by the M1 lead-margin test (64 measured insufficient)
+    assert m.LEAD == 88   # pinned by the M1 lead-margin test and the kernel scan (riscq/map.py)
 
 
 def test_generated_header_values():
@@ -131,6 +151,7 @@ def test_generated_header_values():
     assert "#define RQ_RO_MAX_WIN 0x4000" in h   # 2^14 window cap
     assert "#define RQ_RO_LEAD 0x30" in h        # 48-batch readout freshness wait
     assert "#define RQ_START_TIME 0x4100" in h
+    assert "#define RQ_PLAY_AT 0x8000" in h
     assert "#define RQ_DC_OFFSET 0x8" in h
     assert "#define RQ_PHASE_OFFSET 0xc" in h
     assert "#define RQ_GATE_PULSE_NUM 0x8" in h

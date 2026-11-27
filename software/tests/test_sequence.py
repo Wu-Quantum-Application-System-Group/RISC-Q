@@ -1,8 +1,9 @@
-"""L0 gates: the sequence compiler's timing table and C against the
-rules the old kernels hand-placed, the generated header through `k_batched` + gcc, and the
-single-qubit classes recovering planted truths on the host-pure responder."""
+"""L0 gates: the sequence compiler's timing table and per-core plan
+against the rules the old kernels hand-placed, a plan through `k_batched` + the C compiler, and
+the single-qubit classes recovering planted truths on the host-pure responder."""
 
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +14,8 @@ from riscq.cal.base import TRAIN_STEP, SEP, TRAIN_AHEAD, train_step  # noqa: F40
 from riscq.cal.batched import COUNTS, k_batched
 from riscq.cal.cals import Amplitude
 from riscq.cal.measure import Measure
-from riscq.cal.sequence import (Gate, Idle, Par, Repeat, Rz, Train, compile_sequence, emit_header)
+from riscq.cal.sequence import (A, K, R0, Gate, Idle, Par, Repeat, Rz, Train, compile_sequence,
+                                lower)
 from riscq.lang import Array, compile_kernel
 from riscq.map import LEAD, SocMap, SocParams
 from riscq.pulses import Pulse, envelopes, units
@@ -37,22 +39,72 @@ def _t(row):
     return row.t.const
 
 
+def _plan(comp, core=0, meas=None):
+    """`core`'s plan of a compiled sequence, as the Experiment builds it. An expression in it is
+    `(const, ((i, coef), ...))` over the kernel's values: A / B the axes, R0.. the params, K."""
+    return lower(comp, core, comp.tables.for_core(core), meas)
+
+
+def _ops(ops, kind) -> list:
+    """Every Op of `kind` in a shot, in order — loop and branch bodies included."""
+    out = []
+    for op in ops:
+        out += [op] * (op.kind == kind) + _ops(op.body, kind)
+    return out
+
+
 # ── the timing rules ──
 
 def test_rabi_train_places_like_k_rabi(socmap):
-    """R1/R4: n plays on the train_step grid, the last ending SEP before t_ro; plays k ≥ 4 wait
-    for play k−4's start (k_rabi's `tp` marks)."""
+    """R1/R4: n plays on the train_step grid, the last ending SEP before t_ro; the first D (the
+    queue's depth) are pushed at once, the puts of play k ≥ D are held until play k−D's start
+    (k_rabi's `tp` marks), and the CPU is not stopped."""
     m = socmap
     cfg = _cfg(m, F_GE)
     a = Axis.amp(0.03, 0.97, 5)
-    comp = compile_sequence(cfg, 0, [Train(Gate("x90", amp=a), 6)], m, (a,), ())
+    D = m.params.queue_depth
+    n = D + 2
+    comp = compile_sequence(cfg, 0, [Train(Gate("x90", amp=a), n)], m, (a,), ())
     d, step = 4, train_step(4)
-    assert [_t(r) for r in comp.rows] == [-SEP - (5 - k) * step - d for k in range(6)]
-    assert comp.seq_len == 5 * step + d
-    hdr = emit_header(comp, 0, Measure.counts().tables(cfg, 0, m, comp.tables))
-    waits = [ln.strip() for ln in hdr.splitlines() if "wait_until" in ln]
-    assert waits == [f"wait_until(t_ro - {-_t(comp.rows[k - TRAIN_AHEAD])});" for k in (4, 5)]
-    assert "set_amp(RF_CH0, 0, a);" in hdr and "play(RF_CH1, 0, t);" in hdr
+    assert [_t(r) for r in comp.rows] == [-SEP - (n - 1 - k) * step - d for k in range(n)]
+    assert comp.seq_len == (n - 1) * step + d
+    plan = _plan(comp, 0, Measure.counts().tables(cfg, 0, m, comp.tables))
+    assert [op.x for op in _ops(plan.shot, "hold")] == \
+        [(_t(comp.rows[k - D]), ()) for k in (D, D + 1)]
+    # one statement per op: the frame once, n plays, two holds — nothing halts the core
+    assert [op.kind for op in plan.shot] == ["offset"] + ["play"] * D + ["hold", "play"] * 2
+    amp, = plan.point
+    assert (amp.kind, amp.ch.table.channel, amp.slot, amp.x) == ("amp", 0, 0, (0, ((A, 1),)))
+    assert plan.ro.table.channel == 1 and plan.demod.table.channel == 2
+
+
+def _offset_stores(comp) -> list:
+    """The phase-offset stores of core 0's shot."""
+    return _ops(_plan(comp).shot, "offset")
+
+
+def test_an_unchanged_phase_offset_is_stored_once(socmap):
+    """R6: the phase-offset register keeps its value, so a train of one gate with no virtual-Z
+    writes it once; a frame that moves (an Rz, a gate's own vz pair) is written again; a loop body
+    writes it every iteration, because the compiler cannot see across the block edge."""
+    m = socmap
+    plain = _cfg(m, F_GE)
+    comp = compile_sequence(plain, 0, [Train(Gate("x90"), 6)], m, (), ())
+    assert [(op.frame, op.x) for op in _offset_stores(comp)] == [(0, (0, ()))]
+
+    comp = compile_sequence(plain, 0, [Gate("x90"), Gate("x90"), Rz("x90", math.pi / 2),
+                                       Gate("x90"), Gate("x90")], m, (), ())
+    assert len(_offset_stores(comp)) == 2                            # once, and once after the Rz
+
+    comp = compile_sequence(_ef_cfg(m), 0, [Train(Gate("x90"), 3)], m, (), ())   # vz = [0.1, 0.2]
+    assert len(_offset_stores(comp)) == 3                            # the frame advances per gate
+
+    n = Param("n", (1, 4, 8))
+    comp = compile_sequence(plain, 0, [Gate("x90"), Train(Gate("x90"), n)], m, (), (n,))
+    assert len(_offset_stores(comp)) == 2                        # before the loop, and inside it
+    loop, = _ops(_plan(comp).shot, "for")
+    assert [(op.kind, op.frame, op.x) for op in loop.body if op.kind != "hold"] == \
+        [("offset", 0, (0, ())), ("play", 0, loop.body[-1].x)]
 
 
 def test_ramsey_wait_axis_and_frame_bracket(socmap):
@@ -65,12 +117,14 @@ def test_ramsey_wait_axis_and_frame_bracket(socmap):
     first, second = comp.rows
     assert second.t.const == -SEP - 4 and first.t.terms == ((w, -1),) and first.t.const == -SEP - 8
     assert comp.seq_len == 8 + 88                       # 2d + the longest wait
-    hdr = emit_header(comp, 0, None)
-    lines = [ln.strip() for ln in hdr.splitlines()]
-    vz0 = f"{units._phase_code(0.1) << 16:#X}".replace("0X", "0x")
-    assert f"set_phase_offset(RF_CH0, f0 + {vz0});" in lines      # both plays: frame + vz0
-    assert "f0 += a;" in lines                                      # the Rz on the swept axis
-    assert lines.count(f"set_phase_offset(RF_CH0, f0 + {vz0});") == 2
+    plan = _plan(comp)
+    vz0 = units._phase_code(0.1) << 16
+    vz = (units._phase_code(0.1) + units._phase_code(0.2)) << 16
+    assert [op.kind for op in plan.shot] == ["offset", "play", "frame", "frame",
+                                             "offset", "play", "frame"]
+    assert [op.x for op in _ops(plan.shot, "offset")] == [(vz0, ())] * 2    # both: frame + vz0
+    assert [op.x for op in _ops(plan.shot, "frame")] == \
+        [(vz, ()), (0, ((A, 1),)), (vz, ())]     # each play's own pair; the Rz on the swept axis
 
 
 def test_phase_circuit_y180_x90(socmap):
@@ -83,12 +137,11 @@ def test_phase_circuit_y180_x90(socmap):
            Gate("x90", vz=p)]
     comp = compile_sequence(cfg, 0, seq, m, (p,), ())
     assert [_t(r) for r in comp.rows] == [-SEP - 12, -SEP - 8, -SEP - 4]     # contiguous
-    body = [ln.strip() for ln in emit_header(comp, 0, None).splitlines()]
+    plan = _plan(comp)
     hpi = units._phase_code(math.pi / 2) << 16
-    assert body.count("set_phase_offset(RF_CH0, f0 + a);") == 3
-    assert body.count("f0 += 2 * a;") == 3
-    assert f"f0 += {hpi:#X};".replace("0X", "0x") in body
-    assert f"f0 += -{hpi:#X};".replace("0X", "0x") in body
+    assert [op.x for op in _ops(plan.shot, "offset")] == [(0, ((A, 1),))] * 3      # frame + phi
+    assert [op.x for op in _ops(plan.shot, "frame")] == [
+        (hpi, ()), (0, ((A, 2),)), (0, ((A, 2),)), (-hpi, ()), (0, ((A, 2),))]   # Rz, += 2·phi ...
 
 
 def test_phase_circuit_x180_y90(socmap):
@@ -99,11 +152,13 @@ def test_phase_circuit_x180_y90(socmap):
     p = Axis.phase(-0.25, 0.25, 7)
     from riscq.cal.cals.single import Phase
     comp = compile_sequence(cfg, 0, Phase.CIRCUITS["X180_Y90"](p), m, (p,), ())
-    body = [ln.strip() for ln in emit_header(comp, 0, None).splitlines()]
-    hpi = f"{units._phase_code(math.pi / 2) << 16:#X}".replace("0X", "0x")
-    plays = [i for i, ln in enumerate(body) if ln.startswith("play(")]
-    rz = body.index(f"f0 += {hpi};")
-    assert plays[1] < rz < plays[2] and body.count("set_phase_offset(RF_CH0, f0 + a);") == 3
+    shot = _plan(comp).shot
+    hpi = units._phase_code(math.pi / 2) << 16
+    plays = [i for i, op in enumerate(shot) if op.kind == "play"]
+    rz = next(i for i, op in enumerate(shot) if op.kind == "frame" and op.x == (hpi, ()))
+    assert plays[1] < rz < plays[2]
+    assert [shot[i - 1].kind for i in plays] == ["offset"] * 3      # each stores frame + phi
+    assert [shot[i - 1].x for i in plays] == [(0, ((A, 1),))] * 3
 
 
 def test_ef_retune_gap_and_fresh_frame(socmap):
@@ -116,11 +171,14 @@ def test_ef_retune_gap_and_fresh_frame(socmap):
     x, ef = comp.rows
     assert ef.t.const == -SEP - 4 and x.t.const == -SEP - 4 - LEAD - 4
     assert x.retune and ef.retune
-    hdr = emit_header(comp, 0, None)
+    plan = _plan(comp)
     ge, efc = units.freq_to_code(F_GE, m.params), units.freq_to_code(45e6, m.params)
-    assert f"set_freq(RF_CH0, {ge:#X});".replace("0X", "0x") in hdr
-    assert f"set_freq(RF_CH0, {efc:#X});".replace("0X", "0x") in hdr
-    assert "int32_t f1 = 0;" in hdr and "set_phase_offset(RF_CH0, f1);" in hdr
+    # each gate retunes to its carrier: start, freq, the frame, then a fire at the start set
+    assert [op.kind for op in plan.shot] == ["start", "freq", "offset", "fire"] * 2
+    assert [op.x for op in _ops(plan.shot, "freq")] == [(ge, ()), (efc, ())]
+    assert [op.x for op in _ops(plan.shot, "start")] == [(_t(x), ()), (_t(ef), ())]
+    assert plan.frames == 2 and [(op.frame, op.x) for op in _ops(plan.shot, "offset")] == \
+        [(0, (0, ())), (1, (0, ()))]
 
 
 def test_runtime_train_is_a_c_loop(socmap):
@@ -129,9 +187,10 @@ def test_runtime_train_is_a_c_loop(socmap):
     n = Param("n", (1, 4, 8))
     comp = compile_sequence(cfg, 0, [Train(Gate("x90"), n)], m, (), (n,))
     assert comp.seq_len == 7 * train_step(4) + 4            # sized for the deepest rung (R9)
-    hdr = emit_header(comp, 0, None)
-    assert "for (int32_t k = 0; k < r0; k++) {" in hdr
-    assert "wait_until(t_ro + (-" in hdr and "36 * k" in hdr
+    loop, = _ops(_plan(comp).shot, "for")
+    assert loop.x == (0, ((R0, 1),))                            # for k < r0
+    hold, = _ops(loop.body, "hold")
+    assert hold.x[0] < 0 and dict(hold.x[1])[K] == TRAIN_STEP   # ... + TRAIN_STEP·k
     assert comp.rows[0].ctx == "for k<r0"
 
 
@@ -142,8 +201,10 @@ def test_repeat_param_body_and_cond(socmap):
     from riscq.cal.sequence import Cond
     seq = [Cond(prep, [Gate("x")]), Repeat(d, [Rz("x90", math.pi / 2), Gate("x90"), Gate("x90")])]
     comp = compile_sequence(cfg, 0, seq, m, (), (d, prep))
-    hdr = emit_header(comp, 0, None)
-    assert "if (r1) {" in hdr and "for (int32_t k = 0; k < r0; k++) {" in hdr
+    plan = _plan(comp)
+    cond, = _ops(plan.shot, "if")
+    loop, = _ops(plan.shot, "for")
+    assert cond.x == (0, ((R0 + 1, 1),)) and loop.x == (0, ((R0, 1),))      # if r1 / for k < r0
     assert comp.seq_len == 4 + 3 * 2 * TRAIN_STEP           # two 4-batch plays per iteration, on the train grid
 
 
@@ -174,8 +235,10 @@ def test_flat_top_dur_axis():
     assert [r.key.split("/")[-1] for r in out.rows] == ["up", "body", "down"]
     assert out.rows[0].t.terms == ((dur, -1),) and out.rows[1].dur == Lin.of(dur)
     assert out.seq_len == 8 + 70 + 8
-    hdr = emit_header(out, 0, None)
-    assert "set_dur(RF_CH1, 1, a);" in hdr and hdr.count("play(RF_CH1") == 3
+    plan = _plan(out)
+    w, = plan.point
+    assert (w.kind, w.ch.table.channel, w.slot, w.x) == ("dur", 1, 1, (0, ((A, 1),)))    # seated on core
+    assert [op.ch.table.channel for op in _ops(plan.shot, "play")] == [1, 1, 1]
 
 
 def test_slack_gives_a_shorter_point_its_batches_back(socmap):
@@ -187,7 +250,7 @@ def test_slack_gives_a_shorter_point_its_batches_back(socmap):
     comp = compile_sequence(cfg, 0, [Gate("x90"), Idle(w), Gate("x90")], m, (w,), ())
     slack = comp.slack()
     assert [slack.eval({w: c}) for c in w.codes] == [80, 60, 40, 20, 0]     # 0 at the longest point
-    assert "return (88 - a) & ~7;" in emit_header(comp, 0, None)
+    assert _plan(comp).slack == (88, ((A, -1),))         # the kernel rounds it: (88 - a) & ~7
 
 
 def test_slack_is_zero_without_a_length_axis(socmap):
@@ -199,27 +262,58 @@ def test_slack_is_zero_without_a_length_axis(socmap):
     n = Param("n", (1, 3, 5))
     for seq, axes, params in (([Gate("x90", amp=a)], (a,), ()), ([Train(Gate("x90"), n)], (), (n,))):
         comp = compile_sequence(cfg, 0, seq, m, axes, params)
-        assert comp.slack() == Lin(0)
-        hdr = emit_header(comp, 0, None)
-        assert "seq_slack" in hdr and "return 0;" in hdr
+        assert comp.slack() == Lin(0) and _plan(comp).slack is None
 
 
-# ── the header through the kernel and gcc ──
+# ── a plan through the kernel and the C compiler ──
 
-def test_header_compiles_with_k_batched(socmap):
+def test_plan_compiles_with_k_batched(socmap):
     m = socmap
     cfg = _cfg(m, F_GE)
     a = Axis.amp(0.03, 0.97, 5)
     comp = compile_sequence(cfg, 0, [Train(Gate("x90", amp=a), 4)], m, (a,), ())
     mi = Measure.counts().tables(cfg, 0, m, comp.tables)
-    hdr = emit_header(comp, 0, mi, "test")
+    tables = comp.tables.for_core(0)
     from riscq.lang import Group
-    prog = compile_kernel(k_batched, m, core=0, grp=Group([0]), tables=comp.tables.for_core(0),
-                          include=[("seq_core0.h", hdr)], out=Array(5), npts=5, shots=2,
+    prog = compile_kernel(k_batched, m, core=0, grp=Group([0]), tables=tables,
+                          seq=lower(comp, 0, tables, mi, "test"), out=Array(5), npts=5, shots=2,
                           period=400, mode=COUNTS, herald=0, hoff=0, sh=0)
     assert set(prog.tables) == {"tbl_gate", "tbl_ro", "tbl_demod"}
-    assert '#include "seq_core0.h"' in prog.c_source
+    c = prog.c_source                    # the walker's kernels, as C functions of this program
+    assert "seq_shot__" in c and "set_amp(RF_CH0, 0, x);" in c and c.count("#include") == 1
+    assert c.count("hold_puts_until(") == 0 and c.count("play(RF_CH0, 0, t_ro + ") == 4
     assert set(prog.params) == {"x0", "dx0", "x1", "dx1", "r0", "r1", "r2", "r3"}
+    assert prog.bindings["seq"].label == "test"        # a program says which experiment it is
+
+
+def test_a_calibration_shows_its_program_before_it_runs(socmap):
+    """`cal.show(m)` is each core's plan, one statement of its program per line — and the kernel
+    writes exactly those statements."""
+    from riscq.cal.cals import T2
+    from riscq.cal.listing import expr
+    m = socmap
+    cal = T2(_cfg(m, F_GE), 0, points=15, shots=100)
+    text = cal.show(m).splitlines()
+    w = cal.axes(0, m)[0]
+    assert text[:2] == [f"a = {w.x0} + i*{w.dx}: the wait axis, 15 points, 8e-08 .. 1.2e-06 s",
+                        "b: the frame advance coupled to a"]
+    assert re.fullmatch(r"T2, core 0: 15 points x 100 shots, a readout every \d+ batches, counts",
+                        text[3])
+    shot = text[text.index("  every shot:") + 1:]
+    assert [ln.strip() for ln in shot] == [
+        "set_phase_offset(gate, f0)", "play(gate, x90, t_ro-a-16)", "f0 += b",
+        "set_phase_offset(gate, f0)", "play(gate, x90, t_ro-12)",
+        "play(ro, meas, t_ro)", "play(demod, sq, t_ro)", "wait_until(t_ro+48), then the result"]
+    assert "    init_pulse_params(gate: x90); set_freq(gate, " \
+        f"{units.freq_to_code(F_GE, m.params)})" in text
+    # the same statements, in the C the kernel compiles to
+    (plan, tables, run), = cal._experiment(m).build(m).values()
+    c = compile_kernel(k_batched, m, core=0, seq=plan, tables=tables, **run).c_source
+    block = c[c.index(" block__"):c.index("/* @kernel 'seq_shot'")].splitlines()
+    assert [re.match(r"[\w\[\]]+", ln.strip()).group() for ln in block if ln.startswith("    ")] \
+        == ["set_phase_offset", "play", "f[0]", "set_phase_offset", "play"]
+    assert (expr((-16, ((A, -1),)), "t_ro"), expr((0, ((K, 36),))), expr((7, ())), expr((0, ()), "f1")) \
+        == ("t_ro-a-16", "36*k", "7", "f1")
 
 
 # ── Amplitude on the planted Rabi rate ──
@@ -387,13 +481,12 @@ def test_phase_recovers_the_planted_axis(responder, socmap, gate):
     ½ there) and the X circuit to minimise at φ*; the proposal — the vz PAIR for X90, the X's own
     axis phase for X — must land on φ*."""
     from riscq.cal.cals import Phase
-    import re
     m = socmap
     r = responder(SIM2Q)
     star = 0.1
 
     def circuit(prog):
-        return re.search(r"seq_Phase_(\w+?)_core", prog.c_source).group(1)
+        return prog.bindings["seq"].label.split("/", 1)[1]
 
     @r.answer
     def _(progs, params):

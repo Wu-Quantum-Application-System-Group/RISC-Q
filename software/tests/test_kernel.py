@@ -8,7 +8,7 @@ import pytest
 
 import riscq.build as build
 from riscq import run as rq
-from riscq.lang import Array, ParamTable, compile_kernel, kernel
+from riscq.lang import Array, ParamTable, compile_kernel, comptime, export, kernel
 from riscq.map import LEAD, pack16
 from riscq.pulses import Pulse, envelopes, golden, units
 
@@ -69,14 +69,15 @@ def _run0(cosim, prog, params, timeout=2_000_000):
     return rq.run(drv, m, {0: prog}, params={0: params}, timeout=timeout)[0]
 
 
-def _check_golden(cosim, k, arrays, params):
+def _check_golden(cosim, k, arrays, params, **comptime_bindings):
     """Compile+run `k` on core 0, run the same function as plain python; every Array must
-    match the (int32-wrapped) python result."""
+    match the (int32-wrapped) python result. `comptime_bindings` are the kernel's comptime[...]
+    parameters: bound at compile time for the core, plain arguments for the python run."""
     _, m = cosim
-    prog = compile_kernel(k, m, **{n: Array(sz) for n, sz in arrays.items()})
+    prog = compile_kernel(k, m, **{n: Array(sz) for n, sz in arrays.items()}, **comptime_bindings)
     res = _run0(cosim, prog, params)
     pyarrays = {n: [0] * sz for n, sz in arrays.items()}
-    k.fn(**pyarrays, **params)
+    k.fn(**pyarrays, **params, **comptime_bindings)
     for n in arrays:
         np.testing.assert_array_equal(
             res[n], wrap32(pyarrays[n]), err_msg=f"array {n!r} differs from the python golden")
@@ -101,7 +102,7 @@ def _windows(cap):
 # ── 1. language goldens ──
 
 @kernel
-def k_for(out: Array, n: int, a: int, b: int, s: int):
+def k_for(out: export[Array], n: export[int], a: export[int], b: export[int], s: export[int]):
     acc = 0
     for i in range(n):                  # 1-arg range
         acc += i * i
@@ -127,7 +128,7 @@ def test_golden_for_and_array_stores(cosim):
 
 
 @kernel
-def k_while(out: Array, n: int):
+def k_while(out: export[Array], n: export[int]):
     i = 0
     acc = 0
     while True:
@@ -151,7 +152,7 @@ def test_golden_while_break_continue(cosim):
 
 
 @kernel
-def k_if(out: Array, lo: int, hi: int):
+def k_if(out: export[Array], lo: export[int], hi: export[int]):
     for v in range(lo, hi):
         c = 0
         if v > 12:
@@ -170,7 +171,88 @@ def test_golden_if_elif_else(cosim):
 
 
 @kernel
-def k_arith(out: Array, a: int, b: int):
+def k_comptime(out: export[Array], n: comptime[int], scale: comptime[float],
+               weights: comptime[list], x: export[int]):
+    with comptime:                              # host python: floats, a comprehension
+        w = [round(scale * i) for i in range(n)]
+        total, nw = sum(weights), len(weights)
+    acc = 0
+    for i, wi in comptime(enumerate(w)):        # unrolled: i and wi are literals in each copy
+        acc = acc + wi * x
+        out[i] = acc
+    for k in comptime(range(nw)):
+        out[n + k] = weights[k] * x + total     # an element of comptime data needs no marker
+    if comptime(n > 2):                         # decided by the compiler
+        out[n + nw] = comptime(-7 // 2)         # the host's arithmetic: floor
+    else:
+        out[n + nw] = 2
+    if x > 3:                                   # a branch on the core
+        out[n + nw + 1] = -7 // 2               # python floors here too; the core truncates
+
+
+def test_golden_comptime(cosim):
+    """All four comptime forms, lock-step: the plain-python run of the kernel (where `comptime`
+    is inert) against the RTL run of what the compiler made of it. `x <= 3` keeps the one
+    documented python/C deviation (`//` on a negative operand) out of the golden."""
+    res = _check_golden(cosim, k_comptime, {"out": 8}, dict(x=3), n=3, scale=1.5,
+                        weights=[5, -2])
+    assert list(res["out"]) == [0, 6, 15, 18, -3, -4, 0, 0]
+
+
+@kernel
+def poly(c: comptime[tuple], x: int):
+    """Horner — the coefficients are folded in, `x` is passed by value."""
+    acc = 0
+    for ci in comptime(c):
+        acc = acc * x + ci
+    return acc
+
+
+@kernel
+def fill(out: Array, base: comptime[int], n: int, x: int):
+    for i in range(n):
+        out[base + i] = poly((1, -2, 3), x + i)
+
+
+@kernel
+def nest(tree: comptime[tuple], out: Array, depth: int):
+    """Recursion over compile-time data (a nested tuple of indices): it unfolds while compiling."""
+    for node in comptime(tree):
+        if comptime(isinstance(node, tuple)):
+            for j in range(2):
+                nest(node, out, depth + j)
+        else:
+            out[node] += depth
+
+
+@kernel
+def tally(f: Array, x: int):
+    f[x & 1] += x
+
+
+@kernel
+def k_calls(out: export[Array], n: export[int], x: export[int]):
+    fill(out, 0, n, x)                    # the Array by reference, the export words by value
+    fill(out, 3, 2, 0 - x)
+    nest((6, (7, (6,))), out, 1)
+    out[5] = poly((2, 0), n) + poly((1,), out[0])
+    f = [0] * comptime(2)                 # a local array: plain storage, passed by reference too
+    for i in range(n + x):
+        tally(f, i)
+    out[8] = f[0] & ~3
+    out[9] = ~f[1]
+
+
+def test_golden_kernel_calls(cosim):
+    """A kernel calling kernels, lock-step: the plain-python run — ordinary python
+    calls, a list for the local array — against the RTL run of the always-inlined C functions the
+    compiler made of them."""
+    res = _check_golden(cosim, k_calls, {"out": 10}, dict(n=3, x=5))
+    assert list(res["out"]) == [18, 27, 38, 38, 27, 7, 9, 3, 12, -17]
+
+
+@kernel
+def k_arith(out: export[Array], a: export[int], b: export[int]):
     out[0] = a + b
     out[1] = a - b
     out[2] = a * b
@@ -198,7 +280,7 @@ def test_golden_arithmetic_and_boolops(cosim):
 
 
 @kernel
-def k_divmod(out: Array, a: int, b: int):
+def k_divmod(out: export[Array], a: export[int], b: export[int]):
     out[0] = a // b
     out[1] = a % b
 
@@ -224,7 +306,7 @@ def test_divmod_truncates_toward_zero(cosim):
 
 
 @kernel
-def k_ptrwalk(mat: Array, out: Array, nrows: int, ncols: int):
+def k_ptrwalk(mat: export[Array], out: export[Array], nrows: export[int], ncols: export[int]):
     p = ptr(mat)
     for i in range(nrows * ncols):      # fill through a walking pointer
         p[0] = i * 3 + 1
@@ -252,14 +334,15 @@ def test_golden_pointer_walk(cosim):
 # ── 3. amplitude staircase: per-step DAC amplitudes, rerun without recompiling ──
 
 @kernel
-def k_staircase(gate: ParamTable, ts: Array, n: int, a0: int, da: int, gap: int):
+def k_staircase(gate: comptime[ParamTable], ts: export[Array], n: export[int], a0: export[int],
+                da: export[int], gap: export[int]):
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     for i in range(n):
-        set_amp(gate, gate["x90"], a0 + i * da)  # noqa: F821
+        set_amp(gate.ch, gate["x90"], a0 + i * da)  # noqa: F821
         t = now() + LEAD  # noqa: F821
         ts[i] = t
-        play(gate, gate["x90"], t)  # noqa: F821
+        play(gate.ch, gate["x90"], t)  # noqa: F821
         wait_until(t + gate["x90"].dur + gap)  # noqa: F821
 
 
@@ -310,18 +393,18 @@ def test_amplitude_staircase_no_recompile(cosim):
 # ── 4. specialization: compile-time `if core == …` + build-cache dedup ──
 
 @kernel
-def k_spec(core: int, gate: ParamTable, gap: int):
+def k_spec(core: comptime[int], gate: comptime[ParamTable], gap: export[int]):
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     t = now() + LEAD  # noqa: F821
-    play(gate, gate["x90"], t)  # noqa: F821
-    if core == 1:
-        play(gate, gate["x90"], t + gate["x90"].dur + gap)  # noqa: F821
+    play(gate.ch, gate["x90"], t)  # noqa: F821
+    if comptime(core == 1):
+        play(gate.ch, gate["x90"], t + gate["x90"].dur + gap)  # noqa: F821
     wait_until(t + 2 * gate["x90"].dur + 2 * gap)  # noqa: F821
 
 
 @kernel
-def k_nobranch(core: int, out: Array, x: int):
+def k_nobranch(core: comptime[int], out: export[Array], x: export[int]):
     out[0] = x + 1
 
 
@@ -375,7 +458,7 @@ def test_user_header_op(cosim, tmp_path):
     hdr.write_text("static inline int32_t my_double(int32_t x) { return x << 1; }\n")
 
     @kernel
-    def k(out: Array, y: int):
+    def k(out: export[Array], y: export[int]):
         out[0] = my_double(y)  # noqa: F821
         out[1] = my_double(y + 3)  # noqa: F821
 
@@ -388,12 +471,12 @@ def test_user_header_op(cosim, tmp_path):
 # ── M2b: retune one gate[k].amp by name, zero recompiles ──
 
 @kernel
-def k_fire(gate: ParamTable, ts: Array, gap: int):
+def k_fire(gate: comptime[ParamTable], ts: export[Array], gap: export[int]):
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     t = now() + LEAD  # noqa: F821
     ts[0] = t
-    play(gate, gate["x90"], t)  # noqa: F821
+    play(gate.ch, gate["x90"], t)  # noqa: F821
     wait_until(t + gate["x90"].dur + gap)  # noqa: F821
 
 
@@ -437,13 +520,14 @@ def test_retune_slot_amp_no_recompile(cosim):
 # ── M2b: a host-preloaded slots (.data) circuit plays the expected DAC sequence ──
 
 @kernel
-def k_circuit(gate: ParamTable, slots: Array, ts: Array, n: int, spacing: int):
+def k_circuit(gate: comptime[ParamTable], slots: export[Array], ts: export[Array], n: export[int],
+              spacing: export[int]):
     init_pulse_params(gate.pulses)  # noqa: F821
-    set_freq(gate, gate.freq)  # noqa: F821
+    set_freq(gate.ch, gate.freq)  # noqa: F821
     for i in range(n):
         t = now() + LEAD  # noqa: F821
         ts[i] = t
-        play(gate, slots[i], t)  # noqa: F821  (runtime slot from a host-filled input array)
+        play(gate.ch, slots[i], t)  # noqa: F821  (runtime slot from a host-filled input array)
         wait_until(t + spacing)  # noqa: F821
 
 

@@ -15,7 +15,8 @@ import scala.collection.mutable
  * Sim memory harness for the core. Attaches a Tilelink `MemoryAgent` to the core's `iBus` and a small
  * [[DataMemBus]] model to the LSU's `dBus`, both over a shared `SparseMemory`, so fetch / load / store
  * all hit the same image. The data model answers each command after a random 1..3-cycle latency —
- * which is exactly what exercises the LSU's halt / pipeline back-pressure.
+ * which is exactly what exercises the LSU's halt / pipeline back-pressure. For a core built with
+ * `RiscqParam.storeNoRsp` it answers loads only and refuses a command one cycle in four.
  *
  * Two entry points: build the memory from a word image (the directed sims), or wire it to a
  * caller-built memory already preloaded from an ELF (the rv32ui-p test harness).
@@ -42,7 +43,7 @@ object SimMem {
     val cd = dut.clockDomain
     new MemoryAgent(dut.host[FetchPlugin].logic.iBus, cd, seed = seed, memArg = Some(mem))(null)
     dut.host.get[LsuPlugin].foreach { lsu =>
-      driveData(lsu.logic.dBus, mem, cd, seed)
+      driveData(lsu.logic.dBus, mem, cd, seed, ackStores = !lsu.storeNoRsp)
     }
   }
 
@@ -52,12 +53,15 @@ object SimMem {
    * most one access in flight, so a single pending response is enough; a write is acked the same way
    * (its `rsp.data` is don't-care, mirroring a Tilelink AccessAck).
    */
-  private def driveData(dBus: DataMemBus, mem: SparseMemory, cd: ClockDomain, seed: Long): Unit = {
+  private def driveData(dBus: DataMemBus, mem: SparseMemory, cd: ClockDomain, seed: Long,
+                        ackStores: Boolean): Unit = {
     val rng  = new scala.util.Random(seed ^ 0x5101L)
     val pend = mutable.Queue[(Long, BigInt)]() // (dueEdge, word) — at most one outstanding
     var t    = 0L
 
-    dBus.cmd.ready #= true                      // always accept the one in-flight command
+    // A blocking LSU sees an always-ready bus. A `storeNoRsp` core takes `cmd.ready` as a store's
+    // completion, so its bus refuses a command one cycle in four — the stage must hold the store.
+    dBus.cmd.ready #= true
     dBus.rsp.valid #= false
 
     cd.onSamplings {
@@ -73,8 +77,10 @@ object SimMem {
           }
         }
         val word = BigInt(mem.readInt(addr).toLong & 0xffffffffL) // don't-care for a write
-        pend.enqueue((t + 1 + rng.nextInt(3), word))              // 1..3-cycle response latency
+        if (!dBus.cmd.write.toBoolean || ackStores)               // a storeNoRsp core gets no store ack
+          pend.enqueue((t + 1 + rng.nextInt(3), word))            // 1..3-cycle response latency
       }
+      if (!ackStores) dBus.cmd.ready #= rng.nextInt(4) != 0
 
       dBus.rsp.valid #= false
       if (pend.nonEmpty && pend.front._1 == t + 1) {

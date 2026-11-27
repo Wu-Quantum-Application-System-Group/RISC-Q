@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import sys
 import threading
 from collections import deque
 from pathlib import Path
@@ -106,7 +107,7 @@ class AxiMaster:
 
 def _cycle() -> int:
     """Current dspClk cycle index (both clocks are fixed 10 ns from t=0)."""
-    return int(get_sim_time(units="ps")) // (CLK_PERIOD_NS * 1000)
+    return int(get_sim_time(unit="ps")) // (CLK_PERIOD_NS * 1000)
 
 
 class TimeMirror:
@@ -310,9 +311,9 @@ async def _wr_loopback(dut):
     while True:
         dut.wrPhy_clkRef.value = 1
         dut.wrPhy_clkRx.value = 1
-        await Timer(1, units="ns")               # let the TX PCS regs settle after the edge
+        await Timer(1, unit="ns")               # let the TX PCS regs settle after the edge
         q.append(int(dut.wrPhy_txDataRaw.value))
-        await Timer(half_ns - 1, units="ns")
+        await Timer(half_ns - 1, unit="ns")
         dut.wrPhy_clkRef.value = 0
         dut.wrPhy_clkRx.value = 0
         dut.wrPhy_rxDataRaw.value = q.popleft()  # data moves on the falling edge — clean setup
@@ -325,7 +326,7 @@ async def _wr_loopback(dut):
             if up == 8:                          # token bring-up delay (the dice-throw stand-in)
                 dut.wrPhy_ready.value = 1
                 dut.wrPhy_aligned.value = 1
-        await Timer(half_ns, units="ns")
+        await Timer(half_ns, unit="ns")
 
 
 class _Req:
@@ -590,23 +591,26 @@ async def cosim_server(dut):
         getattr(dut, f"io_adc_{i}_valid").value = 1
         getattr(dut, f"io_adc_{i}_payload").value = 0
 
-    cocotb.start_soon(Clock(dut.clk, CLK_PERIOD_NS, units="ns").start())
-    cocotb.start_soon(Clock(dut.dspClk, CLK_PERIOD_NS, units="ns").start())
+    cocotb.start_soon(Clock(dut.clk, CLK_PERIOD_NS, unit="ns").start())
+    cocotb.start_soon(Clock(dut.dspClk, CLK_PERIOD_NS, unit="ns").start())
     cocotb.start_soon(_adc_stimulus(dut, st))   # ADC seam (idle until a model is set)
     cocotb.start_soon(_host_window_slave(dut, st))   # PS DDR4 result buffer
     if cfg.get("with_white_rabbit", False):
         cocotb.start_soon(_wr_loopback(dut))    # WR phy self-loopback (test_wr.py cosim smoke)
-    await Timer(200, units="ns")
+    await Timer(200, unit="ns")
     dut.reset.value = 0
     dut.dspRst.value = 0
     # refTime (dspCd, free-running) starts counting from this dspRst release — pin the batch-time anchor
     # here. Batch time is monotonic across runs, so this is the single session-wide origin.
     st.mirror.set_origin(_cycle())
-    await Timer(200, units="ns")
+    await Timer(200, unit="ns")
     # riscqReset stays asserted (powers up held); the host releases it over AXI (riscq.run.reset)
 
     axi = AxiMaster(dut)
     reqs: queue.Queue = queue.Queue()
+    # cocotb 2.x keeps the GIL while the simulator runs, so the Pyro thread only gets it at a
+    # switch point: at the default 5 ms each round trip costs several idle ticks of sim time
+    sys.setswitchinterval(1e-4)
     daemon = Pyro5.api.Daemon(host="127.0.0.1", port=0)
     uri = daemon.register(DriverServer(reqs, params_text), objectId="riscq.cosim")
     threading.Thread(target=daemon.requestLoop, daemon=True).start()

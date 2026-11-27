@@ -5,13 +5,15 @@ software (`riscq.lang`/`riscq.run` to compile and run on-core kernels, `riscq.ca
 the calibrations) that runs on the ZCU216 board, here against a Verilated SoC instead of real
 hardware.
 
-Start with [`amplitude_sweep.ipynb`](amplitude_sweep.ipynb) — a minimal drive demo — then the
+New to the kernel language? Start with [`kernel_tutorial.ipynb`](kernel_tutorial.ipynb). Then
+[`amplitude_sweep.ipynb`](amplitude_sweep.ipynb) — a minimal drive demo — then the
 calibration notebook, which runs against a `TwoLevelModel` with **planted ground truth** instead of
 a real qubit (a co-sim analogue of the hardware `Calibration_X6Y3` flow; the calibration library is
 described in [docs/software/cal.md](../docs/software/cal.md)).
 
 | Notebook | What it shows |
 |---|---|
+| [`kernel_tutorial.ipynb`](kernel_tutorial.ipynb) | **the kernel-language tutorial**, self-contained, on the one-qubit `victor-1q-st` build (co-simulated from that exact JSON). It covers the build description and address map; `@kernel` with `comptime[...]` / `export[...]` and the C it compiles to; units and seated codes; how a `ParamTable` becomes slot registers and envelope RAM feeding the pulse generator; the host's load/run protocol and the program's memory map; live exports; on-core loops; `comptime` unrolling and branches; readout via the demod channel; kernels calling kernels; an exact Rabi curve; on-core feedback (active reset); the host window (results into PS DDR4); and, on a two-qubit build derived from the same JSON, messages between cores (`signal`/`wait_signal`, `publish`/`remote`), `barrier` synchronization and feedback across cores. Diagrams are in [`figures/`](figures/). A few minutes after the first build |
 | [`amplitude_sweep.ipynb`](amplitude_sweep.ipynb) | the smallest end-to-end example — an on-core `@kernel` fires a train of gate pulses with a ramping amplitude; the notebook captures the raw gate **DAC waveform** off the SoC and plots the pulse train, the pulse shape, and the (linear) peak-vs-amplitude. No qubit model — just the drive signal the hardware emits |
 | [`single_qubit_calibration.ipynb`](single_qubit_calibration.ipynb) | the `Calibration_X6Y3` flow, one experiment per cell — ReadoutCalibration → Separation → Fidelity → ReadoutFidelity → Frequency → Amplitude (coarse) → Amplitude (fine) → Phase — pulling a deliberately-detuned `Config` back to the planted `f_ge`/Rabi ground truth |
 | [`calibration_x6y3_cosim.ipynb`](calibration_x6y3_cosim.ipynb) | the full **qcal-parity** version of the same chain: the config of record is a qcal tree ([`calibration_x6y3_cosim.yaml`](calibration_x6y3_cosim.yaml)) round-tripped through `Config.from_qcal`/`save_qcal` every cell, `readout/herald: true` (every counts shot post-selected like qcal's transpiler), **both** cores calibrated simultaneously on the frequency-multiplexed readout, plus the reference notebook's absolute X90 `Phase` pass and the X's own axis phase |
@@ -52,19 +54,22 @@ jupyter lab examples/
 ```
 
 `amplitude_sweep.ipynb` runs in a couple of minutes. `single_qubit_calibration.ipynb` is slower
-(~30 min headless) and `calibration_x6y3_cosim.ipynb` slower again (~60 min: two qubits, heralded
+(~30 min headless) and `calibration_x6y3_cosim.ipynb` slower again (~85 min: two qubits, heralded
 shots, two Phase passes): the readout-classifier cals need a long idle reset between shots
 (`relax ≫ T1`) so the `|0⟩`/`|1⟩` clusters separate under the qcal SNR metric — the point is
 convergence to known truth, not speed. `calibration_x6y3_full_cosim.ipynb` covers the whole flow
 (readout + 1Q + EF + two-qubit) in ~45 min by running on a 0.75×-scaled reset budget (its yaml's
-header explains the sizing) with co-sim-light shots — its per-stage code paths are the ones the
-committed `--cosim` pytest gates pin down tightly.
+`reset` comment explains the sizing) with co-sim-light shots — its per-stage code paths are the ones the
+committed `--cosim` pytest gates pin down tightly. `calibration_process_x6y3_cosim.ipynb` takes ~2.3 h.
 
 ## Requirements
 
-- `riscq` installed with the calibration extra (`pip install -e 'software[cal]'`: numpy, Pyro5, scipy),
-  plus `cocotb` (the co-sim bench), `qutip` (the `TwoLevelModel` physics), `matplotlib`, and `jupyter`.
-- `verilator` and the riscv LLVM toolchain (`riscv64-unknown-elf-clang` + binutils) on `PATH` —
-  the co-sim Verilates the SoC and cross-compiles the on-core kernels. The first run
-  elaborates + Verilates the DUT (~1–2 min); later runs reuse the cached build under
-  `software/build/sim-2q/` (`software/build/sim-2q1c/` for the 3-core notebooks).
+- `riscq` installed with the calibration extra (`pip install -e 'software[cal]'`: numpy, Pyro5, scipy, pyyaml),
+  plus `cocotb` 2.x (the co-sim bench), `qutip` (the
+  `TwoLevelModel` physics), `matplotlib`, and `jupyter`.
+- `mill`, `verilator` and the riscv LLVM toolchain (`riscv64-unknown-elf-clang` + binutils) on
+  `PATH` — the co-sim elaborates the SoC from the SpinalHDL sources, Verilates it and
+  cross-compiles the on-core kernels. The first run elaborates + Verilates the DUT (a few
+  minutes); later runs reuse the cached build under `software/build/<config>/` — `sim-2q/`,
+  `sim-2q1c/` for the 3-core notebooks, `victor-1q-st/` (and
+  `victor-2q-st/`) for the tutorial.

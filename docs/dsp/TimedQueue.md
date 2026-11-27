@@ -134,14 +134,14 @@ only fall via a pop (there is no flush), and `blank` masks exactly that cycle. `
 2-FF product, taking the FIFO pointer-compare (occupancy) off every consumer clock-enable — the in-SoC
 `pop.valid → cnt/CE` broadcast family. It is **bit-exact at the pop `Flow`** (see Verification below).
 
-One remaining flag, also bit-exact at the pop `Flow` (**default on**), a **TimedQueue-level option**
+One flag, also bit-exact at the pop `Flow` (**default on**), a **TimedQueue-level option**
 applying to `impl = RegHead` only:
 
 - `regHead` — an `m2sPipe` head stage between the async-read FIFO and the due test, so the
   32-bit compare reads `startTime` from a **register** instead of pointer→LUTRAM (the one real
   6-level cone in the 14q SoC → ~3 levels). The stage refills combinationally from the async read
   in the same cycle it is popped, so back-to-back drain **stays one entry per 2 cycles**; the one
-  real cost is +1 cycle push→head visibility — an entry must be pushed ≥ `leadTime + 3` (was `+ 2`)
+  real cost is +1 cycle push→head visibility — an entry must be pushed ≥ `leadTime + 3` (`+ 2` without the stage)
   cycles before its `startTime` to pop at exactly `startTime − leadTime`, inside the software LEAD
   contract's margin. It also adds one slot of effective capacity (`depth + 1`).
 

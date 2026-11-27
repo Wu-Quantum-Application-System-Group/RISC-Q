@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from riscq import run as rq
-from riscq.lang import Array, ParamTable, compile_kernel, kernel
+from riscq.lang import Array, ParamTable, compile_kernel, comptime, export, kernel
 from riscq.map import LEAD, READOUT_LEAD, pack16
 from riscq.pulses import Pulse, envelopes, units
 
@@ -33,7 +33,8 @@ def _demod():
 
 
 @kernel
-def k_vna_sweep(demod: ParamTable, iq: Array, base: int, step: int, npts: int, period: int):
+def k_vna_sweep(demod: comptime[ParamTable], iq: export[Array], base: export[int],
+                step: export[int], npts: export[int], period: export[int]):
     """On-core demod-frequency sweep: retune (`code += step`) + re-play per point on a fixed grid; each
     retune is scheduled a full `period` ahead of its play, covering the phasor-regen lead."""
     init_pulse_params(demod.pulses)  # noqa: F821
@@ -41,8 +42,8 @@ def k_vna_sweep(demod: ParamTable, iq: Array, base: int, step: int, npts: int, p
     code = base
     j = 0
     for i in range(npts):
-        set_freq(demod, code)  # noqa: F821  retune the demod carrier
-        play(demod, demod["sq"], t)  # noqa: F821  re-play at the new code
+        set_freq(demod.ch, code)  # noqa: F821  retune the demod carrier
+        play(demod.ch, demod["sq"], t)  # noqa: F821  re-play at the new code
         wait_until(t + READOUT_LEAD)  # noqa: F821
         read_res()  # noqa: F821
         iq[j] = read_real()  # noqa: F821
@@ -53,12 +54,13 @@ def k_vna_sweep(demod: ParamTable, iq: Array, base: int, step: int, npts: int, p
 
 
 @kernel
-def k_vna_one(demod: ParamTable, out: Array, code: int):   # `code` stays a RUNTIME param — see below
+def k_vna_one(demod: comptime[ParamTable], out: export[Array],
+              code: export[int]):   # `code` stays a RUNTIME param — see below
     """One host-loop VNA point (the pre-batch per-point shape): a single |0> read at demod `code`."""
     init_pulse_params(demod.pulses)  # noqa: F821
-    set_freq(demod, code)  # noqa: F821
+    set_freq(demod.ch, code)  # noqa: F821
     t = now() + LEAD  # noqa: F821
-    play(demod, demod["sq"], t)  # noqa: F821
+    play(demod.ch, demod["sq"], t)  # noqa: F821
     wait_until(t + READOUT_LEAD)  # noqa: F821
     read_res()  # noqa: F821
     out[0] = read_real()  # noqa: F821

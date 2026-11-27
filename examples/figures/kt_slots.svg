@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="white-space:pre" width="980" height="560" viewBox="0 0 980 560" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker></defs>
+  <rect width="980" height="560" fill="#ffffff"/>
+  <text x="490" y="22" text-anchor="middle" font-size="16" font-weight="bold" fill="#222">Fig. 2b — a PulseParamBuffer stores many parameter sets; a pulse names one by index</text>
+  <rect x="16" y="40" width="292" height="268" rx="8" fill="#e6f4ea" stroke="#188038" stroke-width="1.5"/>
+  <text x="162" y="60" text-anchor="middle" font-size="13" font-weight="bold" fill="#188038">kernel on the core</text>
+  <text x="28" y="84" font-weight="bold">1. load the slots, once</text>
+  <text x="28" y="104" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">init_pulse_params(gate.pulses)</text>
+  <text x="40" y="120" font-size="11" fill="#555">writes rows 0, 1, 2 of the table</text>
+  <text x="28" y="142" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">set_amp(gate.ch, gate["x180"], a)</text>
+  <text x="40" y="158" font-size="11" fill="#555">rewrites one field of row 1 (optional)</text>
+  <text x="28" y="186" font-weight="bold">2. trigger pulses by index</text>
+  <text x="28" y="206" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">for k in range(n):</text>
+  <text x="28" y="222" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">    play(gate.ch, seq[k], t)</text>
+  <text x="28" y="238" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11">    t = t + 24</text>
+  <text x="28" y="262" font-size="11" fill="#555">seq = [0, 1, 2, 1, 0] is written by the host.</text>
+  <text x="28" y="278" font-size="11" fill="#555">Each play is one store that carries only</text>
+  <text x="28" y="294" font-size="11" fill="#555">a slot index and a time.</text>
+  <text x="388" y="56" text-anchor="middle" font-weight="bold">posted triggers</text>
+  <rect x="336" y="62" width="104" height="28" rx="14" fill="#fff" stroke="#1a73e8" stroke-width="1.8"/>
+  <text x="350" y="80" font-size="11.5" font-weight="bold" fill="#1a73e8">slot 0</text>
+  <text x="428" y="80" text-anchor="end" font-size="11.5">at t</text>
+  <rect x="336" y="106" width="104" height="28" rx="14" fill="#fff" stroke="#e37400" stroke-width="1.8"/>
+  <text x="350" y="124" font-size="11.5" font-weight="bold" fill="#e37400">slot 1</text>
+  <text x="428" y="124" text-anchor="end" font-size="11.5">at t+24</text>
+  <rect x="336" y="150" width="104" height="28" rx="14" fill="#fff" stroke="#8430ce" stroke-width="1.8"/>
+  <text x="350" y="168" font-size="11.5" font-weight="bold" fill="#8430ce">slot 2</text>
+  <text x="428" y="168" text-anchor="end" font-size="11.5">at t+48</text>
+  <rect x="336" y="194" width="104" height="28" rx="14" fill="#fff" stroke="#e37400" stroke-width="1.8"/>
+  <text x="350" y="212" font-size="11.5" font-weight="bold" fill="#e37400">slot 1</text>
+  <text x="428" y="212" text-anchor="end" font-size="11.5">at t+72</text>
+  <rect x="336" y="238" width="104" height="28" rx="14" fill="#fff" stroke="#1a73e8" stroke-width="1.8"/>
+  <text x="350" y="256" font-size="11.5" font-weight="bold" fill="#1a73e8">slot 0</text>
+  <text x="428" y="256" text-anchor="end" font-size="11.5">at t+96</text>
+  <line x1="308" y1="222" x2="332" y2="222" stroke="#188038" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="488" y="40" width="294" height="268" rx="8" fill="#fef7e0" stroke="#e37400" stroke-width="1.5"/>
+  <text x="635.0" y="60" text-anchor="middle" font-size="13" font-weight="bold">PulseParamBuffer (gate channel)</text>
+  <text x="506" y="82" font-size="11" font-weight="bold" fill="#555">slot</text>
+  <text x="592" y="82" font-size="11" font-weight="bold" fill="#555">phase</text>
+  <text x="640" y="82" font-size="11" font-weight="bold" fill="#555">amp</text>
+  <text x="696" y="82" font-size="11" font-weight="bold" fill="#555">env</text>
+  <text x="738" y="82" font-size="11" font-weight="bold" fill="#555">dur</text>
+  <rect x="500" y="92" width="270" height="26" fill="#fff" stroke="#1a73e8" stroke-width="1.5"/>
+  <rect x="500" y="92" width="6" height="26" fill="#1a73e8"/>
+  <text x="512" y="109" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5"><tspan font-weight="bold">0</tspan> x90</text>
+  <text x="592" y="109" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">0</text>
+  <text x="640" y="109" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">4974</text>
+  <text x="696" y="109" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">0</text>
+  <text x="738" y="109" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">16</text>
+  <rect x="500" y="124" width="270" height="26" fill="#fff" stroke="#e37400" stroke-width="1.5"/>
+  <rect x="500" y="124" width="6" height="26" fill="#e37400"/>
+  <text x="512" y="141" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5"><tspan font-weight="bold">1</tspan> x180</text>
+  <text x="592" y="141" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">0</text>
+  <text x="640" y="141" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">9948</text>
+  <text x="696" y="141" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">0</text>
+  <text x="738" y="141" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">16</text>
+  <rect x="500" y="156" width="270" height="26" fill="#fff" stroke="#8430ce" stroke-width="1.5"/>
+  <rect x="500" y="156" width="6" height="26" fill="#8430ce"/>
+  <text x="512" y="173" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5"><tspan font-weight="bold">2</tspan> mx180</text>
+  <text x="592" y="173" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">π</text>
+  <text x="640" y="173" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">9948</text>
+  <text x="696" y="173" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">0</text>
+  <text x="738" y="173" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11.5">16</text>
+  <rect x="500" y="188" width="270" height="20" fill="#f7f7f7" stroke="#bbb" stroke-dasharray="3 2"/>
+  <text x="512" y="202" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" fill="#999">3  (free)</text>
+  <rect x="500" y="210" width="270" height="20" fill="#f7f7f7" stroke="#bbb" stroke-dasharray="3 2"/>
+  <text x="512" y="224" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" fill="#999">...</text>
+  <rect x="500" y="232" width="270" height="20" fill="#f7f7f7" stroke="#bbb" stroke-dasharray="3 2"/>
+  <text x="512" y="246" font-family="Menlo, Consolas, DejaVu Sans Mono, monospace" font-size="11" fill="#999">31  (free)</text>
+  <rect x="500" y="262" width="270" height="38" rx="4" fill="#fff" stroke="#888"/>
+  <text x="635.0" y="277" text-anchor="middle" font-size="11" font-weight="bold">shared by every slot</text>
+  <text x="635.0" y="293" text-anchor="middle" font-size="11">carrier freq · phase offset · DC offset · startTime</text>
+  <path d="M440,76 C470,76 470,105 498,105" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#a)"/>
+  <path d="M440,120 C470,120 470,137 498,137" fill="none" stroke="#e37400" stroke-width="1.6" marker-end="url(#a)"/>
+  <path d="M440,164 C470,164 470,169 498,169" fill="none" stroke="#8430ce" stroke-width="1.6" marker-end="url(#a)"/>
+  <path d="M440,208 C470,208 470,137 498,137" fill="none" stroke="#e37400" stroke-width="1.6" marker-end="url(#a)"/>
+  <path d="M440,252 C470,252 470,105 498,105" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#a)"/>
+  <rect x="812" y="40" width="152" height="268" rx="8" fill="#fff" stroke="#e37400" stroke-width="1.5"/>
+  <text x="888" y="60" text-anchor="middle" font-size="13" font-weight="bold">on each trigger</text>
+  <text x="824" y="86" font-size="11.5" font-weight="bold">1. read row i</text>
+  <text x="824" y="104" font-size="11.5" font-weight="bold">2. send a copy of it,</text>
+  <text x="824" y="122" font-size="11.5" fill="#444">   with its start time,</text>
+  <text x="824" y="140" font-size="11.5" fill="#444">   to the generator</text>
+  <text x="824" y="158" font-size="11.5" font-weight="bold">3. startTime += dur</text>
+  <text x="824" y="176" font-size="11.5" fill="#444"></text>
+  <text x="824" y="194" font-size="11.5" fill="#444">The row stays as it was:</text>
+  <text x="824" y="212" font-size="11.5" fill="#444">the same slot can play</text>
+  <text x="824" y="230" font-size="11.5" fill="#444">again, and rewriting a</text>
+  <text x="824" y="248" font-size="11.5" fill="#444">row only affects later</text>
+  <text x="824" y="266" font-size="11.5" fill="#444">triggers.</text>
+  <line x1="782" y1="140" x2="810" y2="140" stroke="#e37400" stroke-width="2" marker-end="url(#a)"/>
+  <text x="16" y="340" font-weight="bold" fill="#333">DAC 0: each pulse plays the parameters of the slot its trigger named</text>
+  <line x1="76" y1="452" x2="930" y2="452" stroke="#333" stroke-width="1.2" marker-end="url(#a)"/>
+  <text x="936" y="456" font-size="11">time</text>
+  <path d="M96.0,452 L96.0,452.0 L97.5,452.0 L99.1,452.0 L100.7,452.0 L102.2,451.9 L103.8,451.9 L105.3,451.9 L106.8,451.8 L108.4,451.7 L110.0,451.5 L111.5,451.3 L113.0,451.1 L114.6,450.7 L116.2,450.3 L117.7,449.7 L119.2,449.0 L120.8,448.1 L122.3,447.0 L123.9,445.7 L125.5,444.3 L127.0,442.6 L128.6,440.7 L130.1,438.7 L131.7,436.6 L133.2,434.4 L134.8,432.2 L136.3,430.1 L137.8,428.1 L139.4,426.4 L140.9,425.0 L142.5,423.9 L144.1,423.2 L145.6,423.0 L147.2,423.2 L148.7,423.9 L150.2,425.0 L151.8,426.4 L153.3,428.1 L154.9,430.1 L156.4,432.2 L158.0,434.4 L159.6,436.6 L161.1,438.7 L162.7,440.7 L164.2,442.6 L165.8,444.3 L167.3,445.7 L168.9,447.0 L170.4,448.1 L171.9,449.0 L173.5,449.7 L175.1,450.3 L176.6,450.7 L178.2,451.1 L179.7,451.3 L181.2,451.5 L182.8,451.7 L184.4,451.8 L185.9,451.9 L187.4,451.9 L189.0,451.9 L190.6,452.0 L192.1,452.0 L193.7,452.0 L195.2,452.0 L195.2,452 Z" fill="#1a73e8" fill-opacity="0.25" stroke="#1a73e8" stroke-width="1.6"/>
+  <line x1="96.0" y1="448" x2="96.0" y2="456" stroke="#333"/>
+  <text x="96.0" y="470" text-anchor="middle" font-size="10.5" fill="#555">t</text>
+  <text x="145.6" y="413" text-anchor="middle" font-size="11" font-weight="bold" fill="#1a73e8">slot 0 (x90)</text>
+  <path d="M244.8,452 L244.8,452.0 L246.4,452.0 L247.9,451.9 L249.5,451.9 L251.0,451.9 L252.6,451.8 L254.1,451.7 L255.7,451.6 L257.2,451.4 L258.8,451.1 L260.3,450.7 L261.9,450.2 L263.4,449.5 L264.9,448.5 L266.5,447.4 L268.1,445.9 L269.6,444.2 L271.2,442.0 L272.7,439.5 L274.2,436.5 L275.8,433.2 L277.4,429.5 L278.9,425.4 L280.4,421.2 L282.0,416.8 L283.6,412.4 L285.1,408.2 L286.7,404.3 L288.2,400.8 L289.8,397.9 L291.3,395.8 L292.9,394.5 L294.4,394.0 L295.9,394.5 L297.5,395.8 L299.1,397.9 L300.6,400.8 L302.2,404.3 L303.7,408.2 L305.2,412.4 L306.8,416.8 L308.4,421.2 L309.9,425.4 L311.5,429.5 L313.0,433.2 L314.6,436.5 L316.1,439.5 L317.7,442.0 L319.2,444.2 L320.8,445.9 L322.3,447.4 L323.9,448.5 L325.4,449.5 L327.0,450.2 L328.5,450.7 L330.1,451.1 L331.6,451.4 L333.2,451.6 L334.7,451.7 L336.2,451.8 L337.8,451.9 L339.4,451.9 L340.9,451.9 L342.5,452.0 L344.0,452.0 L344.0,452 Z" fill="#e37400" fill-opacity="0.25" stroke="#e37400" stroke-width="1.6"/>
+  <line x1="244.8" y1="448" x2="244.8" y2="456" stroke="#333"/>
+  <text x="244.8" y="470" text-anchor="middle" font-size="10.5" fill="#555">t+24</text>
+  <text x="294.4" y="384" text-anchor="middle" font-size="11" font-weight="bold" fill="#e37400">slot 1 (x180)</text>
+  <path d="M393.6,452 L393.6,452.0 L395.2,452.0 L396.7,452.1 L398.2,452.1 L399.8,452.1 L401.4,452.2 L402.9,452.3 L404.5,452.4 L406.0,452.6 L407.6,452.9 L409.1,453.3 L410.7,453.8 L412.2,454.5 L413.8,455.5 L415.3,456.6 L416.9,458.1 L418.4,459.8 L420.0,462.0 L421.5,464.5 L423.1,467.5 L424.6,470.8 L426.2,474.5 L427.7,478.6 L429.2,482.8 L430.8,487.2 L432.4,491.6 L433.9,495.8 L435.5,499.7 L437.0,503.2 L438.6,506.1 L440.1,508.2 L441.7,509.5 L443.2,510.0 L444.8,509.5 L446.3,508.2 L447.9,506.1 L449.4,503.2 L451.0,499.7 L452.5,495.8 L454.1,491.6 L455.6,487.2 L457.2,482.8 L458.7,478.6 L460.2,474.5 L461.8,470.8 L463.4,467.5 L464.9,464.5 L466.5,462.0 L468.0,459.8 L469.6,458.1 L471.1,456.6 L472.7,455.5 L474.2,454.5 L475.8,453.8 L477.3,453.3 L478.9,452.9 L480.4,452.6 L482.0,452.4 L483.5,452.3 L485.1,452.2 L486.6,452.1 L488.2,452.1 L489.7,452.1 L491.2,452.0 L492.8,452.0 L492.8,452 Z" fill="#8430ce" fill-opacity="0.25" stroke="#8430ce" stroke-width="1.6"/>
+  <line x1="393.6" y1="448" x2="393.6" y2="456" stroke="#333"/>
+  <text x="393.6" y="470" text-anchor="middle" font-size="10.5" fill="#555">t+48</text>
+  <text x="443.2" y="438" text-anchor="middle" font-size="11" font-weight="bold" fill="#8430ce">slot 2 (mx180)</text>
+  <path d="M542.4,452 L542.4,452.0 L544.0,452.0 L545.5,451.9 L547.1,451.9 L548.6,451.9 L550.2,451.8 L551.7,451.7 L553.3,451.6 L554.8,451.4 L556.4,451.1 L557.9,450.7 L559.5,450.2 L561.0,449.5 L562.6,448.5 L564.1,447.4 L565.7,445.9 L567.2,444.2 L568.8,442.0 L570.3,439.5 L571.9,436.5 L573.4,433.2 L575.0,429.5 L576.5,425.4 L578.1,421.2 L579.6,416.8 L581.2,412.4 L582.7,408.2 L584.3,404.3 L585.8,400.8 L587.4,397.9 L588.9,395.8 L590.5,394.5 L592.0,394.0 L593.6,394.5 L595.1,395.8 L596.7,397.9 L598.2,400.8 L599.8,404.3 L601.3,408.2 L602.9,412.4 L604.4,416.8 L606.0,421.2 L607.5,425.4 L609.1,429.5 L610.6,433.2 L612.2,436.5 L613.7,439.5 L615.3,442.0 L616.8,444.2 L618.4,445.9 L619.9,447.4 L621.5,448.5 L623.0,449.5 L624.6,450.2 L626.1,450.7 L627.7,451.1 L629.2,451.4 L630.8,451.6 L632.3,451.7 L633.9,451.8 L635.4,451.9 L637.0,451.9 L638.5,451.9 L640.1,452.0 L641.6,452.0 L641.6,452 Z" fill="#e37400" fill-opacity="0.25" stroke="#e37400" stroke-width="1.6"/>
+  <line x1="542.4" y1="448" x2="542.4" y2="456" stroke="#333"/>
+  <text x="542.4" y="470" text-anchor="middle" font-size="10.5" fill="#555">t+72</text>
+  <text x="592.0" y="384" text-anchor="middle" font-size="11" font-weight="bold" fill="#e37400">slot 1 (x180)</text>
+  <path d="M691.2,452 L691.2,452.0 L692.8,452.0 L694.3,452.0 L695.9,452.0 L697.4,451.9 L699.0,451.9 L700.5,451.9 L702.1,451.8 L703.6,451.7 L705.2,451.5 L706.7,451.3 L708.2,451.1 L709.8,450.7 L711.4,450.3 L712.9,449.7 L714.5,449.0 L716.0,448.1 L717.6,447.0 L719.1,445.7 L720.7,444.3 L722.2,442.6 L723.8,440.7 L725.3,438.7 L726.9,436.6 L728.4,434.4 L730.0,432.2 L731.5,430.1 L733.1,428.1 L734.6,426.4 L736.2,425.0 L737.7,423.9 L739.2,423.2 L740.8,423.0 L742.4,423.2 L743.9,423.9 L745.5,425.0 L747.0,426.4 L748.6,428.1 L750.1,430.1 L751.7,432.2 L753.2,434.4 L754.8,436.6 L756.3,438.7 L757.9,440.7 L759.4,442.6 L761.0,444.3 L762.5,445.7 L764.1,447.0 L765.6,448.1 L767.2,449.0 L768.7,449.7 L770.2,450.3 L771.8,450.7 L773.4,451.1 L774.9,451.3 L776.5,451.5 L778.0,451.7 L779.6,451.8 L781.1,451.9 L782.7,451.9 L784.2,451.9 L785.8,452.0 L787.3,452.0 L788.9,452.0 L790.4,452.0 L790.4,452 Z" fill="#1a73e8" fill-opacity="0.25" stroke="#1a73e8" stroke-width="1.6"/>
+  <line x1="691.2" y1="448" x2="691.2" y2="456" stroke="#333"/>
+  <text x="691.2" y="470" text-anchor="middle" font-size="10.5" fill="#555">t+96</text>
+  <text x="740.8" y="413" text-anchor="middle" font-size="11" font-weight="bold" fill="#1a73e8">slot 0 (x90)</text>
+  <text x="490" y="540" text-anchor="middle" font-size="11" fill="#555">Drawn as the signed envelope: x90 has half the amplitude of x180, and mx180 is x180 with phase π.</text>
+</svg>

@@ -6,7 +6,7 @@ path (kernel → C pointer into the window → the funnel → `read_host`), not 
 import pytest
 
 from riscq import run as rq
-from riscq.lang import Array, compile_kernel, kernel
+from riscq.lang import Array, compile_kernel, export, kernel
 from riscq.lang.kernel import KernelCompileError
 from tests.test_rerun import CountingDriver, k_echo
 
@@ -14,7 +14,8 @@ N = 8
 
 
 @kernel
-def k_both(offset: int, xs: Array, ram: Array, win: Array, n: int):
+def k_both(offset: export[int], xs: export[Array], ram: export[Array], win: export[Array],
+           n: export[int]):
     """The same values into a RAM array and a host-window array. The kernel body is identical for
     both — `out[i] = ...` is a plain volatile store either way; only the binding differs."""
     for i in range(n):
@@ -44,7 +45,7 @@ def test_host_array_has_no_ram_object(socmap):
 
 def test_host_arrays_pack_from_zero_in_declaration_order(socmap):
     @kernel
-    def k_two(a: Array, b: Array, n: int):
+    def k_two(a: export[Array], b: export[Array], n: export[int]):
         for i in range(n):
             a[i] = i
             b[i] = i
@@ -68,7 +69,7 @@ def test_a_window_array_can_exceed_the_whole_core_ram(socmap):
     """The point of the window. The same array without `host=True` overflows the 16 KB unified RAM
     and fails to link — that is the cap, and this is it lifted."""
     @kernel
-    def k_big(a: Array, n: int):
+    def k_big(a: export[Array], n: export[int]):
         for i in range(n):
             a[i] = i
 
@@ -106,7 +107,7 @@ def test_cal_raw_iq_captures_live_in_the_window(responder, socmap):
 
 def test_oversize_window_arrays_are_refused(socmap):
     @kernel
-    def k_big(a: Array, n: int):
+    def k_big(a: export[Array], n: export[int]):
         for i in range(n):
             a[i] = i
 

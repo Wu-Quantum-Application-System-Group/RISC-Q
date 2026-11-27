@@ -93,6 +93,8 @@ def fast_drag(n_samples: int, sample_rate: float, alpha: float = 0.0, anh: float
 _BY_NAME = {"square": lambda n, rate, **kw: square(n),
             "CW": lambda n, rate, **kw: square(n),
             "cosine_square": lambda n, rate, **kw: cosine_square(n, **kw),
+            "gaussian": lambda n, rate, **kw: gaussian(n, **kw),
+            "drag": lambda n, rate, **kw: drag(n, **kw),
             "FAST_DRAG": lambda n, rate, **kw: fast_drag(n, rate, **kw)}
 
 

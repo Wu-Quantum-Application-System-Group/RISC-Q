@@ -45,6 +45,19 @@ class _BoardExtras:
     def dacvop(self, tile: int, block: int, uA: int) -> None:
         self._proxy.dacvop(int(tile), int(block), int(uA))
 
+    def rfb_info(self) -> dict:
+        """The QICK RF board's card scan (RISCQ_RFB=1 builds)."""
+        return self._proxy.rfb_info()
+
+    def rfb_set_dac(self, dac: int, att1: float, att2: float, filter: dict | None = None) -> None:
+        """RF-Out chain of riscq DAC `dac`: power on, the two attenuators in dB, optionally the
+        filter {fc, bw, ftype} in GHz (QICK's `rfb_set_gen_rf` + `rfb_set_gen_filter`)."""
+        self._proxy.rfb_set_dac(int(dac), float(att1), float(att2), filter)
+
+    def rfb_set_adc(self, adc: int, att: float, filter: dict | None = None) -> None:
+        """RF-In chain of riscq ADC `adc` (QICK's `rfb_set_ro_rf` + `rfb_set_ro_filter`)."""
+        self._proxy.rfb_set_adc(int(adc), float(att), filter)
+
     def bundles(self) -> dict:
         return self._proxy.bundles()
 

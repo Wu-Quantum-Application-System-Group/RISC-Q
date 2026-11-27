@@ -9,7 +9,7 @@ import pytest
 from riscq.cal import base
 from riscq.cal.config import Config
 from riscq.map import SocMap
-from riscq.lang import Array, DioTable, ParamTable, compile_kernel, kernel
+from riscq.lang import Array, DioTable, ParamTable, compile_kernel, comptime, export, kernel
 from riscq.pulses import flat_top
 from riscq.spec import ChannelSpec, SocSpec
 
@@ -79,11 +79,11 @@ def test_dio_channel_in_spec_and_map(dio):
 
 def test_dio_table_compiles_to_the_generic_ops(dio):
     @kernel
-    def k(ttl: ParamTable, out: Array, lead: int):
+    def k(ttl: comptime[ParamTable], out: export[Array], lead: export[int]):
         init_pulse_params(ttl.pulses)
         t = now() + lead
-        play(ttl, ttl["on"], t)
-        fire(ttl, ttl["off"])
+        play(ttl.ch, ttl["on"], t)
+        fire(ttl.ch, ttl["off"])
         w = pop_event(ttl.sink)
         out[0] = w
         out[1] = event_time(ttl.sink)

@@ -15,8 +15,8 @@ from riscq.cal.cals import Chevron, ErrorAmplification, LengthRabi
 from riscq.cal.cals.multimode import PREP_f
 from riscq.cal.gates import resolve
 from riscq.cal.measure import Measure
-from riscq.cal.sequence import ActiveReset, Gate, Repeat, compile_sequence, emit_header
-from riscq.map import SocMap, SocParams
+from riscq.cal.sequence import ActiveReset, Gate, Repeat, compile_sequence, lower
+from riscq.map import LEAD, SocMap, SocParams
 from riscq.pulses import units
 from tests.responder import counts
 from tests.cal_fixtures import F_GE, _cfg
@@ -67,15 +67,16 @@ def test_active_reset_element_emits_a_conditional_pi(socmap):
     tables = __import__("riscq.cal.gates", fromlist=["Tables"]).Tables()
     minfo = Measure.counts().tables(cfg, 0, m, tables)
     comp = compile_sequence(cfg, 0, [ActiveReset("x"), Gate("x90")], m, (), (), minfo)
-    hdr = emit_header(comp, 0, minfo)
-    lines = [ln.strip() for ln in hdr.splitlines()]
-    i_meas = next(i for i, ln in enumerate(lines) if ln.startswith("play(RF_CH1"))
-    i_if = lines.index("if (read_res()) {")
-    assert i_meas < i_if < len(lines)
-    assert any(ln.startswith("wait_until(") for ln in lines[i_meas:i_if])
+    minfo = Measure.counts().tables(cfg, 0, m, comp.tables)      # the readout slots join the plan's
+    shot = lower(comp, 0, comp.tables.for_core(0), minfo).shot
+    kinds = [op.kind for op in shot]
+    i_wait, i_if = kinds.index("wait"), kinds.index("ifres")     # read out, wait, then branch
+    assert kinds[i_wait - 2:i_if] == ["play", "play", "wait"]    # the drive, the demod window
+    assert [shot[i].ch.table.channel for i in (i_wait - 2, i_wait - 1)] == [1, 2]
+    assert [op.kind for op in shot[i_if].body] == ["offset", "play"]     # the conditional π
     reset_row = [r for r in comp.rows if r.key == "reset/meas"][0]
     x_row = [r for r in comp.rows if r.key == "x"][0]
-    assert x_row.ctx == "if res" and x_row.t.const - reset_row.t.const == 0 + 48 + 96 + 16
+    assert x_row.ctx == "if res" and x_row.t.const - reset_row.t.const == 0 + 48 + LEAD + 16
 
 
 def _q16(prog, params, x0="x0", dx="dx0"):
@@ -168,8 +169,7 @@ def test_error_amplification_sharpens_on_the_true_knob(responder, socmap, knob):
     assert res.ok
     tol = 0.01 if knob == "amp" else 50e3          # ~2 frequency codes: the product is not a Gaussian
     assert res.proposal[f"mode/M1/{knob}"] == pytest.approx(star, abs=tol)
-    seqs = r.setups[-1][0].c_source
-    assert "for (int32_t k = 0; k < r0; k++)" in seqs or True      # the train is a runtime loop
+    assert any(op.kind == "for" for op in r.setups[-1][0].bindings["seq"].shot)   # a runtime loop
 
 
 def test_multimode_adapter_round_trip(tmp_path):

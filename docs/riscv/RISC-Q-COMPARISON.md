@@ -5,6 +5,10 @@ Detailed record of the investigation into why the original RISC-Q reference desi
 **~507 MHz** on the same `xczu49dr-ffvf1760-2-e` part and the same `Bench`/Vivado flow — and which
 differences are real, transferable levers vs. feature omissions.
 
+**This is a historical comparison.** Every riscq number and pipeline description below was measured
+on an earlier riscq configuration, before the levers of §6 were adopted; the current core and its
+fmax are described in [RISCV.md](RISCV.md).
+
 **Headline: the 652 is not a feature-parity number.** BenchMinimal's core has **no shifter at
 all** (no SLL/SRL/SRA — the plugin list simply omits `BarrelShifterPlugin`), no CSR, and no
 predictor. Adding RISC-Q's own shifter to it drops it to **570 MHz**, and its worst path becomes
@@ -36,7 +40,7 @@ are real hardware differences.
 | RISC-Q minimal as benched (no shifts, live bypass) | **652** | 789/706 | `RS2_PHYS addr reg → RAMD32 read + bypass + src-select → SRC2 reg` (1.48 ns, 5 lvl, 70 % route) |
 | RISC-Q minimal + barrel shifter, live bypass (`bp0`) | **570** | 901/710 | `SRC1_reg[31] → shifter → format/bypass mux → SRC1/SRC2 regs` (1.68 ns, 65 % route) — riscq's #1 loop shape; SRC1[31] is the SRA sign bit |
 | RISC-Q minimal + shifter, `allowBypassFrom=1` (registered-only bypass + interlock, `bp1`) | **666** | 821/720 | `RS2_PHYS → BYPASSED_AT/ctrl CE` — the hazard/stall network; the datapath is **off** the critical path |
-| riscq default (fresh re-run, same session) | **507** | — | #1 `SRC2→RS1_DATA` (srcA loop, 7 lvl, 65 % route); #2 `RS1_DATA→MISPREDICT` (JALR add+compare, CARRY8=3, 515); #3/#4 `GShare history→pcReg/NEXT_PC_PRED` (256:1 counter mux, MUXF7/F8, 516/518); then more srcA pairs, `BtbPlugin tags→pcReg` (524), writeback `SRC2→RD_DATA` (524), `Fetch_WORD→pcReg` (529) |
+| riscq default (re-run) | **507** | — | #1 `SRC2→RS1_DATA` (srcA loop, 7 lvl, 65 % route); #2 `RS1_DATA→MISPREDICT` (JALR add+compare, CARRY8=3, 515); #3/#4 `GShare history→pcReg/NEXT_PC_PRED` (256:1 counter mux, MUXF7/F8, 516/518); then more srcA pairs, `BtbPlugin tags→pcReg` (524), writeback `SRC2→RD_DATA` (524), `Fetch_WORD→pcReg` (529) |
 | riscq probe: srcA gate `down.isFiring`→`isValid` (§5) | 499 | — | top-10 = srcA **data** loop only (`SRC→ALU/shifter→RD_DATA→fwd→select→SRC`, ~2.0 ns, ~68 % route); MISPREDICT, GShare→pcReg, BTB→pcReg, WORD→pcReg all left the top-15 |
 
 The 570→666 swing (+96) on the *same* feature set is the value of getting the live forward out of
@@ -172,7 +176,7 @@ RISC-Q offers no transferable predictor structure (it has none); the transferabl
 
 One-line change in `RegFilePlugin`: `srcA.valid = down.isFiring && …` → `isValid && …`.
 PathAnalysis: SRC/RS_DATA endpoints 13→8 levels (the control spine left the select).
-`VivadoRouteBench` (workspace `bench/VivadoRouteBenchProbe`): **499 MHz** (WNS −1.006) vs 507
+`VivadoRouteBench`: **499 MHz** (WNS −1.006) vs 507
 baseline; top-10 became exclusively `SRC ↔ SRC/RS_DATA/RD_DATA` (the srcA data loop, ~2.0 ns,
 ~68 % route, some pairs CARRY8=4 = the full 32-bit add); MISPREDICT (#2), GShare→pcReg (#3/#4),
 BTB→pcReg (#8) and WORD→pcReg (#13) all dropped out of the top-15. On its own the gate is only half
@@ -180,9 +184,11 @@ a lever (necessary but not sufficient — see §4.2/§6); it pays off paired wit
 
 ## 6. Levers that close the gap (ranked by value)
 
-The architectural levers the comparison points to, ranked by expected value. The top two
-(`selectiveSrcA`, the cached GShare direction bit) have since been implemented and are baked into the
-core; they are kept here for the reasoning that motivated them.
+The architectural levers the comparison points to, ranked by expected value. The top three
+(`selectiveSrcA` with the `isValid` gate, the cached GShare direction bit, the `usingReady=false`
+corrector flushes) have since been implemented and are baked into the core, as has the one-hot
+RD_DATA merge of lever 4 (`lateWriteback`); lever 5's fire-and-forget stores exist as the
+`storeNoRsp` flag (loads still halt). They are kept here for the reasoning that motivated them.
 
 1. **`selectiveSrcA` — selective live forward + targeted interlock** (highest value; targets the
    #1 binder cluster). Forward the 1-ahead producer live **only for cheap producers**
