@@ -103,6 +103,8 @@ option per reference experiment:
 `adapters/slab.py` (`from_slab` / `save_slab`) maps the slab YAML's per-qubit lists (MHz, µs,
 degrees, gains) into the Config and back; `process/slab.py` (`tune_up`) is the reference's order as
 a script, on averaged IQ until the single-shot stage has passed and set `qubit/{q}/tuned_up`.
+The notebooks are `lab/tune_qubits_victor_cosim.ipynb` (executed, planted model) and
+`lab/tune_qubits_victor.ipynb` (the board, over `RemoteDriver`).
 
 Two limits of the build carry into every number: a carrier is a 16-bit code at the DAC rate
 (122 kHz steps at 8 GS/s, so a Ramsey detuning is a whole step and `f_ge` is realized to ± 61 kHz),

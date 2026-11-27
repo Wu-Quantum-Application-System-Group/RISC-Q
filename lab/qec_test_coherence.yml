@@ -1,0 +1,91 @@
+aliases: {ip: '', soc: qec-soc}
+device:
+  qubit:
+    T1: [800, 150, 150, 150, 150, 150]
+    T2e: [101.53, 300, 300, 300, 300, 300]
+    T2r: [63.17, 150, 150, 150, 150, 150]
+    f_ef: [2000, 3800, 3800, 3800, 3800, 3800]
+    f_ge: [3121.3437, 4000, 4000, 4000, 4000, 4000]
+    kappa: [3.1592, 0, 0, 0, 0, 0]
+    low_gain: 0.002
+    max_gain: 1.0
+    pop: [0, 0, 0, 0, 0, 0]
+    pulses:
+      pi_ef:
+        gain: [0.6, 0.15, 0.15, 0.15, 0.15, 0.15]
+        phase: [0, 0, 0, 0, 0, 0]
+        sigma: [0.6, 0.1, 0.1, 0.1, 0.1, 0.1]
+        sigma_inc: [4, 4, 4, 4, 4, 4]
+        type: [const, gauss, gauss, gauss, gauss, gauss]
+      pi_ge:
+        gain: [0.8, 0.15, 0.15, 0.15, 0.15, 0.15]
+        phase: [0, 0, 0, 0, 0, 0]
+        sigma: [0.046, 0.1, 0.1, 0.1, 0.1, 0.1]
+        sigma_inc: [4, 4, 4, 4, 4, 4]
+        type: [gauss, gauss, gauss, gauss, gauss, gauss]
+    spec_gain: [128, 1, 1, 1, 1, 1]
+    temp: [0, 0, 0, 0, 0, 0]
+    tuned_up: [true, false, false, false, false, false]
+  readout:
+    active_reset: [false, false, false, false, false, false]
+    chi: [0, 0, 0, 0, 0, 0]
+    fidelity: [0.3574, 0, 0, 0, 0, 0]
+    final_delay: [900, 900, 900, 900, 900, 900]
+    frequency: [6614.8215, 7000, 7000, 7000, 7000, 7000]
+    gain: [0.101, 0.05, 0.05, 0.05, 0.05, 0.05]
+    kappa: [0.4954, 0.5, 0.5, 0.5, 0.5, 0.5]
+    lamb: [-0.9565, 0, 0, 0, 0, 0]
+    max_gain: 1
+    nstark: [null, null, null, null, null, null]
+    phase: [-79.8875, 0, 0, 0, 0, 0]
+    qe: [1.3403, 0, 0, 0, 0, 0]
+    qi: [358.2518, 0, 0, 0, 0, 0]
+    readout_length: [1.2, 5, 5, 5, 5, 5]
+    reps: [256, 1, 1, 1, 1, 1]
+    reps_base: 150
+    rescale: [false, false, false, false, false, false]
+    reset: [3, 3, 3, 3, 3, 3]
+    rounds: [1, 1, 1, 1, 1, 1]
+    rounds_base: 1
+    sigma: [1.1356, 0, 0, 0, 0, 0]
+    threshold: [-8.3012, 10, 10, 10, 10, 10]
+    tm: [2.5123, 0, 0, 0, 0, 0]
+    trig_offset: [0.5832, 0.5, 0.5, 0.5, 0.5, 0.5]
+hw:
+  soc:
+    adcs:
+      readout:
+        attn: [0, 0, 0, 0, 0, 0]
+        ch: [1, 0, 0, 0, 0, 0]
+        filter_bw: [1000, 1000, 1000, 1000, 1000, 1000]
+        filter_fc: [0, 0, 0, 0, 0, 0]
+        filter_type: [bypass, bypass, bypass, bypass, bypass, bypass]
+        type: [dyn, dyn, dyn, dyn, dyn, dyn]
+    dacs:
+      qubit:
+        attn1: [0, 0, 0, 0, 0, 0]
+        attn2: [0, 0, 0, 0, 0, 0]
+        ch: [0, 0, 0, 0, 0, 0]
+        filter_bw: [1000, 1000, 1000, 1000, 1000, 1000]
+        filter_fc: [0, 0, 0, 0, 0, 0]
+        filter_type: [bypass, bypass, bypass, bypass, bypass, bypass]
+        nyquist: [1, 1, 1, 1, 1, 1]
+        type: [full, full, full, full, full, full]
+      readout:
+        attn1: [0, 0, 0, 0, 0, 0]
+        attn2: [0, 0, 0, 0, 0, 0]
+        ch: [3, 0, 0, 0, 0, 0]
+        filter_bw: [1000, 1000, 1000, 1000, 1000, 1000]
+        filter_fc: [0, 0, 0, 0, 0, 0]
+        filter_type: [bypass, bypass, bypass, bypass, bypass, bypass]
+        nyquist: [2, 2, 2, 2, 2, 2]
+        type: [full, full, full, full, full, full]
+    rfboard_active:
+      adc:
+        '0': {attn: 0, filter_bw: 0, filter_fc: 0, filter_type: unknown, qubit: null}
+      dac_qubit:
+        '1': {attn1: 0, attn2: 0, filter_bw: 0, filter_fc: 0, filter_type: unknown,
+          qubit: null}
+      dac_readout:
+        '0': {attn1: 0, attn2: 0, filter_bw: 0, filter_fc: 0, filter_type: unknown,
+          qubit: null}
